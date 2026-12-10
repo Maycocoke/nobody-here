@@ -1,0 +1,16 @@
+{
+  "schema_version": "2",
+  "id": "banana-person",
+  "pipelines": [
+    {
+      "id": "inference",
+      "path": "pipeline/inference.json"
+    }
+  ],
+  "runtime": {
+    "supported_modes": [
+      "spatial"
+    ],
+    "detection_tensor": "tracking_result"
+  }
+}

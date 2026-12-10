@@ -1,0 +1,361 @@
+{
+  "tensors": {
+    "vst_right": {
+      "dimensions": [
+        512,
+        512
+      ],
+      "channels": 3,
+      "data_type": 1,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "vst_left": {
+      "dimensions": [
+        512,
+        512
+      ],
+      "channels": 3,
+      "data_type": 1,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "vst_timestamp": {
+      "dimensions": [
+        1
+      ],
+      "channels": 4,
+      "data_type": 5,
+      "is_placeholder": false,
+      "usage": 5
+    },
+    "vst_camera_matrix": {
+      "dimensions": [
+        3,
+        3
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "affine_128": {
+      "dimensions": [
+        2,
+        3
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6,
+      "data": [
+        0.25,
+        0,
+        0,
+        0,
+        0.25,
+        0
+      ]
+    },
+    "image_128_u8": {
+      "dimensions": [
+        128,
+        128
+      ],
+      "channels": 3,
+      "data_type": 1,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "image_128_f32": {
+      "dimensions": [
+        128,
+        128
+      ],
+      "channels": 3,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "pose_scores": {
+      "dimensions": [
+        896,
+        1
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "pose_coords": {
+      "dimensions": [
+        896,
+        12
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "image_point_mat": {
+      "dimensions": [
+        1,
+        2
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "usage": 6,
+      "flag": 263,
+      "is_placeholder": false
+    },
+    "image_point": {
+      "dimensions": [
+        1
+      ],
+      "channels": 2,
+      "data_type": 5,
+      "is_placeholder": false,
+      "usage": 1
+    },
+    "point_xyz_array": {
+      "dimensions": [
+        1
+      ],
+      "channels": 3,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 1
+    },
+    "detected": {
+      "dimensions": [
+        1,
+        1
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "tracking_result": {
+      "dimensions": [
+        4
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": true,
+      "usage": 2
+    }
+  },
+  "operators": [
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_RECTIFIED_VST_ACCESS_PICO",
+      "inputs": [],
+      "outputs": [
+        {
+          "tensor": "vst_right"
+        },
+        {
+          "tensor": "vst_left"
+        },
+        {
+          "tensor": "vst_timestamp"
+        },
+        {
+          "tensor": "vst_camera_matrix"
+        }
+      ]
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_APPLY_AFFINE_PICO",
+      "inputs": [
+        {
+          "tensor": "affine_128"
+        },
+        {
+          "tensor": "vst_left"
+        }
+      ],
+      "outputs": [
+        {
+          "tensor": "image_128_u8"
+        }
+      ]
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_ASSIGNMENT_PICO",
+      "inputs": [
+        {
+          "tensor": "image_128_u8"
+        }
+      ],
+      "outputs": [
+        {
+          "tensor": "image_128_f32"
+        }
+      ]
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_ARITHMETIC_COMPOSE_PICO",
+      "inputs": [
+        {
+          "tensor": "image_128_f32"
+        }
+      ],
+      "outputs": [
+        {
+          "tensor": "image_128_f32"
+        }
+      ],
+      "attrs": [
+        "({0} / 255.0)"
+      ]
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_RUN_MODEL_INFERENCE_PICO",
+      "inputs": [
+        {
+          "name": "image",
+          "tensor": "image_128_f32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "box_scores",
+          "tensor": "pose_scores"
+        },
+        {
+          "name": "box_coords",
+          "tensor": "pose_coords"
+        }
+      ],
+      "model": {
+        "bin_path": "model/detection.tflite",
+        "model_name": "pose_detection",
+        "model_type": "tflite",
+        "model_target": "npu",
+        "input": [
+          {
+            "name": "image",
+            "shape": [
+              1,
+              128,
+              128,
+              3
+            ],
+            "encoding_type": "FP32"
+          }
+        ],
+        "output": [
+          {
+            "name": "box_scores",
+            "shape": [
+              1,
+              896,
+              1
+            ],
+            "encoding_type": "FP32"
+          },
+          {
+            "name": "box_coords",
+            "shape": [
+              1,
+              896,
+              12
+            ],
+            "encoding_type": "FP32"
+          }
+        ]
+      }
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_JAVASCRIPT_PICO",
+      "inputs": [
+        {
+          "name": "scores",
+          "tensor": "pose_scores"
+        },
+        {
+          "name": "coords",
+          "tensor": "pose_coords"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "uv",
+          "tensor": "image_point_mat"
+        },
+        {
+          "name": "detected",
+          "tensor": "detected"
+        }
+      ],
+      "attrs": [
+        "var scores;\nvar coords;\nvar uv;\nvar detected;\nvar best = -1000.0;\nvar index = 0;\nfor (var i = 0; i < 896; i++) {\n    if (scores[i] > best) { best = scores[i]; index = i; }\n}\nvar cell = index < 512 ? Math.floor(index / 2) : Math.floor((index - 512) / 6);\nvar grid = index < 512 ? 16 : 8;\nvar ax = ((cell % grid) + 0.5) / grid;\nvar ay = (Math.floor(cell / grid) + 0.5) / grid;\nvar k = index * 12;\nvar hipX = (coords[k + 4] / 128.0 + ax) * 512.0;\nvar hipY = (coords[k + 5] / 128.0 + ay) * 512.0;\nvar upperX = (coords[k + 6] / 128.0 + ax) * 512.0;\nvar upperY = (coords[k + 7] / 128.0 + ay) * 512.0;\nvar x = Math.round(0.6 * hipX + 0.4 * upperX);\nvar y = Math.round(0.6 * hipY + 0.4 * upperY);\nvar valid = best > 0.85 && x >= 0 && x < 512 && y >= 0 && y < 512;\nuv[0] = valid ? x : 0;\nuv[1] = valid ? y : 0;\ndetected[0] = valid ? best : 0.0;"
+      ]
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_ASSIGNMENT_PICO",
+      "inputs": [
+        {
+          "tensor": "image_point_mat"
+        }
+      ],
+      "outputs": [
+        {
+          "tensor": "image_point"
+        }
+      ]
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_UV_TO_3D_IN_CAM_SPACE_PICO",
+      "inputs": [
+        {
+          "tensor": "image_point"
+        },
+        {
+          "tensor": "vst_timestamp"
+        },
+        {
+          "tensor": "vst_camera_matrix"
+        },
+        {
+          "tensor": "vst_left"
+        },
+        {
+          "tensor": "vst_right"
+        }
+      ],
+      "outputs": [
+        {
+          "tensor": "point_xyz_array"
+        }
+      ]
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_JAVASCRIPT_PICO",
+      "inputs": [
+        {
+          "name": "point",
+          "tensor": "point_xyz_array"
+        },
+        {
+          "name": "detected",
+          "tensor": "detected"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "tensor": "tracking_result"
+        }
+      ],
+      "attrs": [
+        "var point;\nvar detected;\nvar result;\nvar valid = detected[0] > 0.0 && point[2] < -0.45 && point[2] > -5.0\n    && Math.abs(point[0]) < 5.0 && Math.abs(point[1]) < 4.0;\nresult[0] = valid ? detected[0] : 0.0;\nresult[1] = valid ? point[0] : 0.0;\nresult[2] = valid ? -point[1] : 0.0;\nresult[3] = valid ? point[2] : 0.0;"
+      ]
+    }
+  ],
+  "inputs": [],
+  "outputs": [
+    "tracking_result"
+  ]
+}
