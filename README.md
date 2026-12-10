@@ -1,10 +1,24 @@
-# BananaMR v0.1
+# BananaMR v0.1.1
 
 PICO Space Pro 上的单人混合现实原型。开启「真人跟随」并授权相机后，应用在视野内选择一名候选人，并将约 1.8 米高的 3D 香蕉叠加在其身前。原型保留真实环境透视，不擦除真人像素，也不处理多人。关闭跟随时不再提交推理任务。
 
 「预览模型」只展示香蕉，用于模拟器上验证渲染。它不申请相机权限、不模拟检测成功。
 
 已验证：APK 构建、SpatialML 管线包校验、模拟器启动、[香蕉模型预览](verification/emulator-preview.png)和系统相机授权弹窗。Space Pro 真机的推理和跟随效果尚未验证。
+
+## 在模拟器跑真实推理
+
+模拟器里的「检测图片」和「检测视频」使用 LiteRT 在 CPU 上运行同一份 `detection.tflite`，不调用 SpatialML 系统服务。通过系统文件选择器打开图片或视频；可先将素材放入模拟器的下载目录：
+
+```bash
+adb -s emulator-5554 push ./person.mp4 /sdcard/Download/
+adb -s emulator-5554 shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/person.mp4
+adb -s emulator-5554 logcat -s BananaMR:I
+```
+
+选一段单人从左向右走、最后走出画面的视频。应用最多处理前 30 秒，每隔 200 毫秒取一帧，`cpu_media` 日志会记录原始分数及检出时的归一化坐标。视频不会作为场景背景播放；香蕉在固定深度平面上随真实检测坐标移动，无有效候选时隐藏。这个模式验证模型、坐标和渲染联动；它不验证头显双目深度、实时透视或真人贴合。
+
+在 PICO Emulator 6.3 上，已用 MediaPipe 的 `pose.jpg` 和纯色图片分别验证检出与未检出；另用把测试图横移并在首尾留空的 MP4 验证时序，检出期间的横坐标从 `0.337` 移到 `0.665`，首尾均未检出。横移视频验证的是图像坐标响应，不是步态或真实环境遮挡。
 
 ## 构建与部署
 
