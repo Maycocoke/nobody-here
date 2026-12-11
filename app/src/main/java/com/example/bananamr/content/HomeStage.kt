@@ -55,7 +55,7 @@ fun HomeStage() {
     val readyMessage = when {
         demoAvailable -> "选择测试素材开始检测"
         emulator -> "可预览香蕉模型"
-        else -> "跟随为实验功能，尚未排除屏幕人物"
+        else -> "实验跟随 · 立体证据不足时不显示"
     }
     var preview by remember { mutableStateOf(false) }
     var tracking by remember { mutableStateOf(false) }
@@ -116,15 +116,17 @@ fun HomeStage() {
             }
             val detected = live?.candidates ?: sample?.first
             val depth = live?.validDepth
+            val geometry = live?.passedGeometry
             val ids = live?.people?.joinToString(",") { it.id.toString() }?.ifEmpty { "-" } ?: "-"
             val ageMs = (live?.receivedAtMs ?: sample?.second)?.let { now - it }
             diagnosticLines = listOf(
-                "诊断 · 检出 ${detected ?: "—"} / 有效深度 ${depth ?: "—"} / 已显示 $enabledModels",
+                "检出 ${detected ?: "—"} / 中心深度 ${depth ?: "—"} / 立体通过 ${geometry ?: "—"} / 显示 $enabledModels",
                 "轨迹 ID $ids · 上次结果 ${ageMs?.let { "$it ms 前" } ?: "—"}",
             )
             if (now - lastLogAt >= 1000) {
                 Log.i(DIAGNOSTIC_TAG, "summary mode=$mode candidates=${detected ?: "na"} " +
-                    "valid_depth=${depth ?: "na"} visible=$enabledModels ids=$ids age_ms=${ageMs ?: "na"} " +
+                    "valid_depth=${depth ?: "na"} geometry_pass=${geometry ?: "na"} " +
+                    "visible=$enabledModels ids=$ids age_ms=${ageMs ?: "na"} " +
                     "status=${if (preview) "预览" else message}")
                 lastLogAt = now
             }

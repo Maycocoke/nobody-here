@@ -13,16 +13,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal data class TrackingReadback(val candidateCount: Int, val observations: List<Vector3>) {
+internal data class TrackingReadback(
+    val candidateCount: Int,
+    val depthCount: Int,
+    val observations: List<Vector3>,
+) {
     companion object {
-        const val VALUE_COUNT = MAX_PEOPLE * 4 + 1
+        const val VALUE_COUNT = MAX_PEOPLE * 4 + 2
 
         fun decode(values: FloatArray): TrackingReadback {
             require(values.size == VALUE_COUNT)
-            val count = values.last()
-            require(count in 0f..MAX_PEOPLE.toFloat() && count == count.toInt().toFloat()) {
-                "Invalid candidate count: $count"
+            fun count(index: Int, limit: Int): Int {
+                val value = values[index]
+                require(value in 0f..limit.toFloat() && value == value.toInt().toFloat()) {
+                    "Invalid tracking count: $value (limit $limit)"
+                }
+                return value.toInt()
             }
+            val candidateCount = count(VALUE_COUNT - 2, MAX_PEOPLE)
+            val depthCount = count(VALUE_COUNT - 1, candidateCount)
             val observations = buildList {
                 for (i in 0 until MAX_PEOPLE) {
                     val offset = i * 4
@@ -32,7 +41,8 @@ internal data class TrackingReadback(val candidateCount: Int, val observations: 
                     add(Vector3(values[offset + 1], values[offset + 2], z + .22f))
                 }
             }
-            return TrackingReadback(count.toInt(), observations)
+            require(observations.size <= depthCount)
+            return TrackingReadback(candidateCount, depthCount, observations)
         }
     }
 }
@@ -40,6 +50,7 @@ internal data class TrackingReadback(val candidateCount: Int, val observations: 
 internal data class LiveTrackingFrame(
     val candidates: Int,
     val validDepth: Int,
+    val passedGeometry: Int,
     val people: List<TrackedPerson>,
     val receivedAtMs: Long,
 )
@@ -75,7 +86,7 @@ internal suspend fun trackPeople(
     Log.i("BananaMR", "people_pipeline_loaded max=$MAX_PEOPLE")
     status("正在寻找视野中的人")
     val tracker = PeopleTracker()
-    var previousIds: List<Int>? = null
+    var previousState: Pair<List<Int>, String>? = null
     while (true) {
         val next = withContext(Dispatchers.Default) {
             checkNotNull(withTimeoutOrNull(1200) {
@@ -89,12 +100,19 @@ internal suspend fun trackPeople(
         val readback = TrackingReadback.decode(next)
         val people = tracker.update(readback.observations, now)
         val ids = people.map { it.id }
-        if (ids != previousIds) {
-            Log.i("BananaMR", "people_readback count=${people.size} ids=${ids.joinToString(",")}")
-            status(if (people.isEmpty()) "正在寻找视野中的人" else "实验跟随 · ${people.size} 人")
+        val message = when {
+            people.isNotEmpty() -> "实验跟随 · ${people.size} 人"
+            readback.depthCount > 0 -> "立体证据不足 · 暂不显示"
+            readback.candidateCount > 0 -> "已检出候选 · 等待有效测距"
+            else -> "正在寻找视野中的人"
         }
-        previousIds = ids
-        publish(LiveTrackingFrame(readback.candidateCount, readback.observations.size, people, now))
+        val state = ids to message
+        if (state != previousState) {
+            Log.i("BananaMR", "people_readback count=${people.size} ids=${ids.joinToString(",")}")
+            status(message)
+        }
+        previousState = state
+        publish(LiveTrackingFrame(readback.candidateCount, readback.depthCount, readback.observations.size, people, now))
         delay(50)
     }
 }

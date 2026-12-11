@@ -1,4 +1,4 @@
-# BananaMR v0.2.2
+# BananaMR v0.2.3
 
 PICO Space Pro 上的多人混合现实原型。开启「实验跟随（最多 3 人）」并授权相机后，应用对视野内最多 3 名有有效深度的候选人分别叠加约 1.8 米高的 3D 香蕉。保留现实环境透视；关闭跟随即清空香蕉并停止提交推理任务。见[真机测试指引](verification/headset-test.md)。
 
@@ -36,6 +36,6 @@ pico-cli app launch com.example.bananamr --device <头显序列号>
 
 ## 处理路径
 
-PICO SpatialML 内处理双目图像。人体检测候选按分数排序，合并重叠候选后，最多对 3 个躯干参考点做同帧双目定位。应用只回读每个候选的分数与三维坐标，用帧间位置和速度维护临时轨迹 ID；当前帧缺失时立即隐藏模型，ID 可短暂保留。应用不保存或传出图像。真机仍使用持续相机锚点，未实现相机曝光时刻的 Stage 重投影，也未实现屏幕人物过滤。
+PICO SpatialML 内处理双目图像。人体检测候选去重后，最多对 3 人各取 5 个点做同帧双目定位。躯干参考点需相对周边采样面一致凸出才放行；缺点、近似平面或深度不一致则不显示。应用只回读通过筛选的分数、坐标和汇总计数；不回读、保存或传出图像。应用用帧间位置和速度维护临时轨迹 ID。真机仍使用持续相机锚点，未实现相机曝光时刻的 Stage 重投影。立体筛选尚未在真机上校准，不能视为已排除所有屏幕人物。见[功能差距与迭代顺序](verification/product-gap.md)。
 
 人体模型和预处理来自 [PICO PosePipelineApp](https://github.com/Pico-Developer/PICO-Spatial-SDK-Sample-SpatialML/tree/5730a02c9fc07119b32d42dc4d74defa9cbfa0e5/PosePipelineApp)。双目算子接线参考 [PICO Face MediaPipe Spatial Pipeline](https://huggingface.co/picoxr/face-mediapipe-pipeline/tree/6ca583b360a9c3270b6fad8e3901565a2ddb96bb)。相关许可见 `app/src/main/assets/SpatialML/banana/`。
