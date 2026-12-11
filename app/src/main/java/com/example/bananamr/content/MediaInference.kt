@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
-import android.net.Uri
 import android.util.Log
 import com.pico.spatial.core.math.Vector3
 import java.nio.ByteBuffer
@@ -19,9 +18,15 @@ private const val SIZE = 128
 private const val COUNT = 896
 private const val STEP_MS = 200L
 
-internal suspend fun detectFromMedia(
+internal enum class DemoMedia(val label: String, val asset: String, val video: Boolean = false) {
+    PERSON("有人图片", "demo/bananamr-pose.jpg"),
+    EMPTY("无人图片", "demo/bananamr-empty.jpg"),
+    MOTION("横移视频", "demo/bananamr-walk.mp4", video = true),
+}
+
+internal suspend fun detectDemoMedia(
     context: Context,
-    uri: Uri,
+    media: DemoMedia,
     publish: (Vector3?, Float) -> Unit,
 ) = withContext(Dispatchers.Default) {
     val model = context.assets.open("SpatialML/banana/model/detection.tflite").use { it.readBytes() }
@@ -73,15 +78,18 @@ internal suspend fun detectFromMedia(
             }
         }
 
-        when (context.contentResolver.getType(uri)?.substringBefore('/')) {
-            "image" -> process(
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+        if (!media.video) {
+            process(
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.assets, media.asset)) { decoder, info, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     decoder.setTargetSampleSize(max(1, max(info.size.width, info.size.height) / 512))
                 }, 0,
             )
-            "video" -> MediaMetadataRetriever().use { video ->
-                video.setDataSource(context, uri)
+        } else {
+            MediaMetadataRetriever().use { video ->
+                context.assets.openFd(media.asset).use { asset ->
+                    video.setDataSource(asset.fileDescriptor, asset.startOffset, asset.length)
+                }
                 val duration = checkNotNull(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)).toLong()
                 check(duration > 0)
                 var readFrames = 0
@@ -100,7 +108,6 @@ internal suspend fun detectFromMedia(
                 }
                 check(readFrames > 0) { "Video had no decodable frames" }
             }
-            else -> error("Select an image or video")
         }
     }
 }

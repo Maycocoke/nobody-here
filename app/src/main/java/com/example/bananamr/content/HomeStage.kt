@@ -1,12 +1,9 @@
 package com.example.bananamr.content
 
 import android.Manifest
-import android.content.Context
-import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.provider.DocumentsContract
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,53 +35,51 @@ import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
 import kotlinx.coroutines.CancellationException
 
+private class DemoRun(val media: DemoMedia)
+
 @Composable
 fun HomeStage() {
     val context = LocalContext.current
     val emulator = Build.DEVICE.startsWith("pico_spaceos_emulator") ||
         Build.FINGERPRINT.contains("pico_spaceos_emulator")
+    val demoAvailable = emulator && (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    val readyMessage = when {
+        demoAvailable -> "选择测试素材开始检测"
+        emulator -> "可预览香蕉模型"
+        else -> "跟随为实验功能，尚未排除屏幕人物"
+    }
     var preview by remember { mutableStateOf(false) }
     var tracking by remember { mutableStateOf(false) }
-    var message by remember {
-        mutableStateOf(if (emulator) "选择媒体进行 CPU 检测" else "选择真人跟随或模型预览")
-    }
+    var message by remember { mutableStateOf(readyMessage) }
     var target by remember { mutableStateOf<Vector3?>(null) }
     var mediaTarget by remember { mutableStateOf<Vector3?>(null) }
-    var media by remember { mutableStateOf<Uri?>(null) }
-    val pickMedia = rememberLauncherForActivityResult(MediaDocument()) { uri ->
-        if (uri != null) {
-            mediaTarget = null
-            media = uri
-        } else if (media == null) {
-            message = "未选择图片或视频"
-        }
-    }
-    fun openMedia(type: String) {
+    var demo by remember { mutableStateOf<DemoRun?>(null) }
+    fun startDemo(media: DemoMedia) {
         preview = false
         tracking = false
         target = null
-        media = null
         mediaTarget = null
-        pickMedia.launch(arrayOf(type))
+        demo = DemoRun(media)
     }
-    LaunchedEffect(media) {
-        val uri = media ?: return@LaunchedEffect
-        message = "正在用 CPU 检测…"
+    LaunchedEffect(demo) {
+        val media = demo?.media ?: return@LaunchedEffect
+        Log.i("BananaMR", "demo_started sample=${media.name}")
+        message = "${media.label} · 正在检测…"
         try {
-            detectFromMedia(context.applicationContext, uri) { position, _ ->
+            detectDemoMedia(context.applicationContext, media) { position, _ ->
                 mediaTarget = position
-                message = if (position != null) "CPU 检测到人 · 固定深度" else "CPU 未检测到人"
+                message = "${media.label} · " + if (position != null) "检测到人" else "未检测到人"
             }
-            if (context.contentResolver.getType(uri)?.startsWith("video/") == true) {
+            if (media.video) {
                 mediaTarget = null
-                message = "视频检测完成"
+                message = "${media.label} · 检测完成"
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             Log.e("BananaMR", "cpu_media_failed", error)
             mediaTarget = null
-            message = "无法检测，请尝试其他图片或视频"
+            message = "${media.label} · 检测失败"
         }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -109,13 +104,18 @@ fun HomeStage() {
     val banner = attachmentPanelComponent {
         PicoTheme {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(text = "大香蕉 MR · v0.1.1")
+                Text(text = if (demoAvailable) "大香蕉 MR · 模拟器测试" else "大香蕉 MR")
                 Text(text = if (preview) "模型预览（未使用相机）" else message)
+                if (demoAvailable) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DemoMedia.entries.forEach { sample ->
+                            Button(onClick = { startDemo(sample) }) { Text(text = sample.label) }
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!emulator) Button(onClick = {
                         Log.i("BananaMR", "tracking_button pressed active=$tracking")
-                        media = null
-                        mediaTarget = null
                         preview = false
                         if (tracking) {
                             tracking = false
@@ -128,16 +128,14 @@ fun HomeStage() {
                         } else {
                             permission.launch(Manifest.permission.CAMERA)
                         }
-                    }) { Text(text = if (tracking) "关闭跟随" else "真人跟随") }
-                    Button(onClick = { openMedia("image/*") }) { Text(text = "检测图片") }
-                    Button(onClick = { openMedia("video/*") }) { Text(text = "检测视频") }
+                    }) { Text(text = if (tracking) "关闭跟随" else "实验跟随") }
                     Button(onClick = {
                         preview = !preview
                         tracking = false
                         target = null
-                        media = null
+                        demo = null
                         mediaTarget = null
-                        message = if (emulator) "选择媒体进行 CPU 检测" else "选择真人跟随或模型预览"
+                        message = readyMessage
                         Log.i("BananaMR", "preview=$preview")
                     }) { Text(text = if (preview) "关闭预览" else "预览模型") }
                 }
@@ -183,17 +181,4 @@ fun HomeStage() {
             model?.enabled = position != null
         },
     )
-}
-
-private class MediaDocument : ActivityResultContracts.OpenDocument() {
-    override fun createIntent(context: Context, input: Array<String>): Intent =
-        super.createIntent(context, input).apply {
-            type = input.single()
-            if (type == "video/*") {
-                putExtra(
-                    DocumentsContract.EXTRA_INITIAL_URI,
-                    DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"),
-                )
-            }
-        }
 }
