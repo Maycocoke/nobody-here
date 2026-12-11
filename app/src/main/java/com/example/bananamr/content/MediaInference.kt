@@ -2,7 +2,11 @@ package com.example.bananamr.content
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.util.Log
 import com.pico.spatial.core.math.Vector3
@@ -18,21 +22,42 @@ private const val SIZE = 128
 private const val COUNT = 896
 private const val STEP_MS = 200L
 
-internal enum class DemoMedia(val label: String, val asset: String, val video: Boolean = false) {
+internal enum class DemoMedia(val label: String, val asset: String, val video: Boolean = false, val imageScale: Float = 1f) {
     PERSON("有人图片", "demo/bananamr-pose.jpg"),
+    SMALL_PERSON("缩小人物", "demo/bananamr-pose.jpg", imageScale = .63f),
     EMPTY("无人图片", "demo/bananamr-empty.jpg"),
     MOTION("横移视频", "demo/bananamr-walk.mp4", video = true),
+}
+
+internal data class DemoTarget(val position: Vector3, val scale: Vector3, val fitted: Boolean)
+
+private fun loadModel(context: Context, path: String): Interpreter {
+    val model = context.assets.open(path).use { it.readBytes() }
+    val data = ByteBuffer.allocateDirect(model.size).order(ByteOrder.nativeOrder())
+    data.put(model).rewind()
+    return Interpreter(data, Interpreter.Options().setNumThreads(2).setUseNNAPI(false))
 }
 
 internal suspend fun detectDemoMedia(
     context: Context,
     media: DemoMedia,
-    publish: (Vector3?, Float) -> Unit,
+    publish: (DemoTarget?) -> Unit,
 ) = withContext(Dispatchers.Default) {
-    val model = context.assets.open("SpatialML/banana/model/detection.tflite").use { it.readBytes() }
-    val modelBuffer = ByteBuffer.allocateDirect(model.size).order(ByteOrder.nativeOrder())
-    modelBuffer.put(model).rewind()
-    Interpreter(modelBuffer, Interpreter.Options().setNumThreads(2).setUseNNAPI(false)).use { interpreter ->
+    val estimator = lazy { DemoSilhouetteEstimator(loadModel(context, "demo/landmark.tflite")) }
+    try {
+        runDemo(context, media, { estimator.value }, publish)
+    } finally {
+        if (estimator.isInitialized()) estimator.value.close()
+    }
+}
+
+private suspend fun runDemo(
+    context: Context,
+    media: DemoMedia,
+    estimator: () -> DemoSilhouetteEstimator,
+    publish: (DemoTarget?) -> Unit,
+) {
+    loadModel(context, "SpatialML/banana/model/detection.tflite").use { interpreter ->
         val input = ByteBuffer.allocateDirect(SIZE * SIZE * 3 * 4).order(ByteOrder.nativeOrder())
         val pixels = IntArray(SIZE * SIZE)
         val scores = Array(1) { Array(COUNT) { FloatArray(1) } }
@@ -63,15 +88,20 @@ internal suspend fun detectDemoMedia(
                 val grid = if (index < 512) 16 else 8
                 val cell = if (index < 512) index / 2 else (index - 512) / 6
                 val p = coordinates[0][index]
-                val x = (cell % grid + 0.5f) / grid + (0.6f * p[4] + 0.4f * p[6]) / SIZE
-                val y = (cell / grid + 0.5f) / grid + (0.6f * p[5] + 0.4f * p[7]) / SIZE
+                val hipX = (cell % grid + 0.5f) / grid + p[4] / SIZE
+                val hipY = (cell / grid + 0.5f) / grid + p[5] / SIZE
+                val dx = (p[6] - p[4]) / SIZE
+                val dy = (p[7] - p[5]) / SIZE
+                val x = hipX + .4f * dx
+                val y = hipY + .4f * dy
                 // A display plane for 2D media, with no inferred metric depth.
                 val target = if (score > 0.85f && x in 0f..<1f && y in 0f..<1f) {
-                    Vector3((x - 0.5f) * 2.8f, (0.5f - y) * 1.8f, -2.1f)
+                    val outline = if (dx * dx + dy * dy > .0001f) estimator().estimate(frame, hipX, hipY, dx, dy) else null
+                    fitOnDemoPlane(x, y, outline)
                 } else null
                 Log.i("BananaMR", "cpu_media frame_ms=$timeMs detected=${target != null} score=$score" +
-                    if (target == null) "" else " u=$x v=$y")
-                withContext(Dispatchers.Main) { publish(target, score) }
+                    if (target == null) "" else " u=$x v=$y fitted=${target.fitted} sx=${target.scale.x} sy=${target.scale.y}")
+                withContext(Dispatchers.Main) { publish(target) }
             } finally {
                 if (square !== frame) square.recycle()
                 frame.recycle()
@@ -79,12 +109,21 @@ internal suspend fun detectDemoMedia(
         }
 
         if (!media.video) {
-            process(
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.assets, media.asset)) { decoder, info, _ ->
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    decoder.setTargetSampleSize(max(1, max(info.size.width, info.size.height) / 512))
-                }, 0,
-            )
+            val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.assets, media.asset)) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetSampleSize(max(1, max(info.size.width, info.size.height) / 512))
+            }
+            val frame = if (media.imageScale == 1f) bitmap else {
+                val scaled = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+                val margin = (1f - media.imageScale) / 2f
+                val rect = RectF(bitmap.width * margin, bitmap.height * margin,
+                    bitmap.width * (1f - margin), bitmap.height * (1f - margin))
+                scaled.eraseColor(Color.BLACK)
+                Canvas(scaled).drawBitmap(bitmap, null, rect, Paint(Paint.FILTER_BITMAP_FLAG))
+                bitmap.recycle()
+                scaled
+            }
+            process(frame, 0)
         } else {
             MediaMetadataRetriever().use { video ->
                 context.assets.openFd(media.asset).use { asset ->
@@ -96,13 +135,13 @@ internal suspend fun detectDemoMedia(
                 // Decode a bounded clip; frame coordinates still come from the detector.
                 for (time in 0 until minOf(duration, 30_000L) step STEP_MS) {
                     val frame = video.getScaledFrameAtTime(
-                        time * 1000, MediaMetadataRetriever.OPTION_CLOSEST, SIZE, SIZE,
+                        time * 1000, MediaMetadataRetriever.OPTION_CLOSEST, 512, 512,
                     )
                     if (frame != null) {
                         process(frame, time)
                         readFrames++
                     } else {
-                        withContext(Dispatchers.Main) { publish(null, Float.NaN) }
+                        withContext(Dispatchers.Main) { publish(null) }
                     }
                     delay(STEP_MS)
                 }
@@ -110,4 +149,23 @@ internal suspend fun detectDemoMedia(
             }
         }
     }
+}
+
+private fun fitOnDemoPlane(u: Float, v: Float, outline: DemoSilhouette?): DemoTarget {
+    val width = outline?.let { (it.right - it.left) * 2.8f } ?: 0f
+    val height = outline?.let { (it.bottom - it.top) * 1.8f } ?: 0f
+    if (outline == null || width < .05f || height < .15f) {
+        return DemoTarget(Vector3((u - .5f) * 2.8f, (.5f - v) * 1.8f, -2.1f), Vector3(1f, 1f, 1f), false)
+    }
+    // GLB bounds in meters from tools/generate_banana.py. Match independent extents,
+    // leaving a margin for segmentation error. This matches the box, not the actual silhouette.
+    val sx = (width * 1.16f / .744f).coerceIn(.20f, 3f)
+    val sy = (height * 1.12f / 1.815f).coerceIn(.20f, 2f)
+    val sz = sx.coerceIn(.45f, 1.6f)
+    return DemoTarget(
+        Vector3(((outline.left + outline.right) / 2f - .5f) * 2.8f - .0133f * sx,
+            (.5f - (outline.top + outline.bottom) / 2f) * 1.8f - .0039f * sy, -2.1f),
+        Vector3(sx, sy, sz),
+        true,
+    )
 }

@@ -26,6 +26,7 @@ import com.pico.spatial.core.ecs.AnchorComponent
 import com.pico.spatial.core.ecs.AnchorEntity
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.anchor.AnchorTarget
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.design.Button
@@ -52,7 +53,7 @@ fun HomeStage() {
     var tracking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf(readyMessage) }
     var target by remember { mutableStateOf<Vector3?>(null) }
-    var mediaTarget by remember { mutableStateOf<Vector3?>(null) }
+    var mediaTarget by remember { mutableStateOf<DemoTarget?>(null) }
     var demo by remember { mutableStateOf<DemoRun?>(null) }
     fun startDemo(media: DemoMedia) {
         preview = false
@@ -66,9 +67,13 @@ fun HomeStage() {
         Log.i("BananaMR", "demo_started sample=${media.name}")
         message = "${media.label} · 正在检测…"
         try {
-            detectDemoMedia(context.applicationContext, media) { position, _ ->
-                mediaTarget = position
-                message = "${media.label} · " + if (position != null) "检测到人" else "未检测到人"
+            detectDemoMedia(context.applicationContext, media) { detection ->
+                mediaTarget = detection
+                message = "${media.label} · " + when {
+                    detection == null -> "未检测到人"
+                    detection.fitted -> "已按轮廓调整宽高"
+                    else -> "轮廓不足 · 使用默认尺寸"
+                }
             }
             if (media.video) {
                 mediaTarget = null
@@ -142,14 +147,14 @@ fun HomeStage() {
             }
         }
     }
-    val anchor = remember {
+    val anchor = remember(emulator) {
         AnchorEntity(AnchorTarget.createCameraTarget()).apply {
-            components.get<AnchorComponent>()?.trackingMode = AnchorComponent.TrackingMode.CONTINUOUS
+            components.get<AnchorComponent>()?.trackingMode =
+                if (emulator) AnchorComponent.TrackingMode.ONCE else AnchorComponent.TrackingMode.CONTINUOUS
         }
     }
     var model by remember { mutableStateOf<Entity?>(null) }
     var previewModel by remember { mutableStateOf<Entity?>(null) }
-    val position = if (tracking) target else mediaTarget
     SpatialView(
         modifier = Modifier.size(1.dp),
         initial = { content, _ ->
@@ -187,10 +192,18 @@ fun HomeStage() {
             }
         },
         update = { _, _ ->
-            if (position != null) {
-                anchor.components.get<AnchorComponent>()?.positionOffset = position
+            if (tracking) {
+                target?.let { anchor.components.get<AnchorComponent>()?.positionOffset = it }
             }
-            model?.enabled = !preview && position != null
+            model?.let { entity ->
+                mediaTarget?.let { detection ->
+                    entity.components.get<TransformComponent>()?.apply {
+                        setPosition(detection.position)
+                        setScaleVector(detection.scale)
+                    }
+                }
+                entity.enabled = !preview && (if (tracking) target != null else mediaTarget != null)
+            }
             previewModel?.enabled = preview
         },
     )
