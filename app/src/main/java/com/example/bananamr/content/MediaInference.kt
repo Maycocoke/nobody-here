@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.util.Log
@@ -26,6 +27,7 @@ internal enum class DemoMedia(val label: String, val asset: String, val video: B
     PERSON("有人图片", "demo/bananamr-pose.jpg"),
     SMALL_PERSON("缩小人物", "demo/bananamr-pose.jpg", imageScale = .63f),
     EMPTY("无人图片", "demo/bananamr-empty.jpg"),
+    THREE("三人样例", "demo/bananamr-pose.jpg", imageScale = .62f),
     MOTION("横移视频", "demo/bananamr-walk.mp4", video = true),
 }
 
@@ -41,7 +43,7 @@ private fun loadModel(context: Context, path: String): Interpreter {
 internal suspend fun detectDemoMedia(
     context: Context,
     media: DemoMedia,
-    publish: (DemoTarget?) -> Unit,
+    publish: (List<DemoTarget>) -> Unit,
 ) = withContext(Dispatchers.Default) {
     val estimator = lazy { DemoSilhouetteEstimator(loadModel(context, "demo/landmark.tflite")) }
     try {
@@ -55,7 +57,7 @@ private suspend fun runDemo(
     context: Context,
     media: DemoMedia,
     estimator: () -> DemoSilhouetteEstimator,
-    publish: (DemoTarget?) -> Unit,
+    publish: (List<DemoTarget>) -> Unit,
 ) {
     loadModel(context, "SpatialML/banana/model/detection.tflite").use { interpreter ->
         val input = ByteBuffer.allocateDirect(SIZE * SIZE * 3 * 4).order(ByteOrder.nativeOrder())
@@ -83,25 +85,16 @@ private suspend fun runDemo(
                 }
                 input.rewind()
                 interpreter.runForMultipleInputsOutputs(arrayOf(input), output)
-                val index = scores[0].indices.maxBy { scores[0][it][0] }
-                val score = scores[0][index][0]
-                val grid = if (index < 512) 16 else 8
-                val cell = if (index < 512) index / 2 else (index - 512) / 6
-                val p = coordinates[0][index]
-                val hipX = (cell % grid + 0.5f) / grid + p[4] / SIZE
-                val hipY = (cell / grid + 0.5f) / grid + p[5] / SIZE
-                val dx = (p[6] - p[4]) / SIZE
-                val dy = (p[7] - p[5]) / SIZE
-                val x = hipX + .4f * dx
-                val y = hipY + .4f * dy
-                // A display plane for 2D media, with no inferred metric depth.
-                val target = if (score > 0.85f && x in 0f..<1f && y in 0f..<1f) {
-                    val outline = if (dx * dx + dy * dy > .0001f) estimator().estimate(frame, hipX, hipY, dx, dy) else null
-                    fitOnDemoPlane(x, y, outline)
-                } else null
-                Log.i("BananaMR", "cpu_media frame_ms=$timeMs detected=${target != null} score=$score" +
-                    if (target == null) "" else " u=$x v=$y fitted=${target.fitted} sx=${target.scale.x} sy=${target.scale.y}")
-                withContext(Dispatchers.Main) { publish(target) }
+                val candidates = selectDemoCandidates(scores[0], coordinates[0])
+                val targets = candidates.map { candidate ->
+                    val outline = estimator().estimate(frame, candidate.hipX, candidate.hipY, candidate.dx, candidate.dy)
+                    val target = fitOnDemoPlane(candidate.x, candidate.y, outline)
+                    Log.d("BananaMR", "cpu_person frame_ms=$timeMs score=${candidate.score} u=${candidate.x} v=${candidate.y}" +
+                        " fitted=${target.fitted} sx=${target.scale.x} sy=${target.scale.y}")
+                    target
+                }
+                Log.i("BananaMR", "cpu_media frame_ms=$timeMs count=${targets.size} u=${candidates.joinToString(",") { it.x.toString() }}")
+                withContext(Dispatchers.Main) { publish(targets) }
             } finally {
                 if (square !== frame) square.recycle()
                 frame.recycle()
@@ -115,11 +108,19 @@ private suspend fun runDemo(
             }
             val frame = if (media.imageScale == 1f) bitmap else {
                 val scaled = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
-                val margin = (1f - media.imageScale) / 2f
-                val rect = RectF(bitmap.width * margin, bitmap.height * margin,
-                    bitmap.width * (1f - margin), bitmap.height * (1f - margin))
                 scaled.eraseColor(Color.BLACK)
-                Canvas(scaled).drawBitmap(bitmap, null, rect, Paint(Paint.FILTER_BITMAP_FLAG))
+                val canvas = Canvas(scaled)
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+                val three = media == DemoMedia.THREE
+                val source = if (three) Rect(bitmap.width * 24 / 100, 0, bitmap.width * 76 / 100, bitmap.height) else null
+                val centers = if (three) listOf(.17f, .50f, .83f) else listOf(.50f)
+                val halfY = media.imageScale / 2f
+                val halfX = if (three) halfY * .52f else halfY
+                for (center in centers) {
+                    val rect = RectF(bitmap.width * (center - halfX), bitmap.height * (.50f - halfY),
+                        bitmap.width * (center + halfX), bitmap.height * (.50f + halfY))
+                    canvas.drawBitmap(bitmap, source, rect, paint)
+                }
                 bitmap.recycle()
                 scaled
             }
@@ -141,7 +142,7 @@ private suspend fun runDemo(
                         process(frame, time)
                         readFrames++
                     } else {
-                        withContext(Dispatchers.Main) { publish(null) }
+                        withContext(Dispatchers.Main) { publish(emptyList()) }
                     }
                     delay(STEP_MS)
                 }

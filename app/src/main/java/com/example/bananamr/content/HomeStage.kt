@@ -52,14 +52,14 @@ fun HomeStage() {
     var preview by remember { mutableStateOf(false) }
     var tracking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf(readyMessage) }
-    var target by remember { mutableStateOf<Vector3?>(null) }
-    var mediaTarget by remember { mutableStateOf<DemoTarget?>(null) }
+    var people by remember { mutableStateOf(emptyList<TrackedPerson>()) }
+    var mediaTargets by remember { mutableStateOf(emptyList<DemoTarget>()) }
     var demo by remember { mutableStateOf<DemoRun?>(null) }
     fun startDemo(media: DemoMedia) {
         preview = false
         tracking = false
-        target = null
-        mediaTarget = null
+        people = emptyList()
+        mediaTargets = emptyList()
         demo = DemoRun(media)
     }
     LaunchedEffect(demo) {
@@ -67,23 +67,24 @@ fun HomeStage() {
         Log.i("BananaMR", "demo_started sample=${media.name}")
         message = "${media.label} · 正在检测…"
         try {
-            detectDemoMedia(context.applicationContext, media) { detection ->
-                mediaTarget = detection
+            detectDemoMedia(context.applicationContext, media) { detections ->
+                mediaTargets = detections
                 message = "${media.label} · " + when {
-                    detection == null -> "未检测到人"
-                    detection.fitted -> "已按轮廓调整宽高"
+                    detections.isEmpty() -> "未检测到人"
+                    detections.size > 1 -> "检测到 ${detections.size} 人"
+                    detections.single().fitted -> "已按轮廓调整宽高"
                     else -> "轮廓不足 · 使用默认尺寸"
                 }
             }
             if (media.video) {
-                mediaTarget = null
+                mediaTargets = emptyList()
                 message = "${media.label} · 检测完成"
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             Log.e("BananaMR", "cpu_media_failed", error)
-            mediaTarget = null
+            mediaTargets = emptyList()
             message = "${media.label} · 检测失败"
         }
     }
@@ -94,12 +95,12 @@ fun HomeStage() {
     LaunchedEffect(tracking) {
         if (tracking) {
             try {
-                trackPerson(context.applicationContext, { message = it }, { target = it })
+                trackPeople(context.applicationContext, { message = it }, { people = it })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.e("BananaMR", "SpatialML unavailable", error)
-                target = null
+                people = emptyList()
                 tracking = false
                 message = "跟随不可用，请确认使用 Space Pro 真机"
             }
@@ -109,22 +110,23 @@ fun HomeStage() {
     val banner = attachmentPanelComponent {
         PicoTheme {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(text = if (demoAvailable) "大香蕉 MR · 模拟器测试" else "大香蕉 MR")
+                Text(text = if (demoAvailable) "大香蕉 MR · 模拟器测试" else "大香蕉 MR · 多人测试")
                 Text(text = if (preview) "空间预览 · 移动视角看侧面" else message)
                 if (demoAvailable) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DemoMedia.entries.forEach { sample ->
+                        DemoMedia.entries.filter { it != DemoMedia.THREE }.forEach { sample ->
                             Button(onClick = { startDemo(sample) }) { Text(text = sample.label) }
                         }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (demoAvailable) Button(onClick = { startDemo(DemoMedia.THREE) }) { Text(text = DemoMedia.THREE.label) }
                     if (!emulator) Button(onClick = {
                         Log.i("BananaMR", "tracking_button pressed active=$tracking")
                         preview = false
                         if (tracking) {
                             tracking = false
-                            target = null
+                            people = emptyList()
                             message = "跟随已关闭"
                         } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                             PackageManager.PERMISSION_GRANTED
@@ -133,13 +135,13 @@ fun HomeStage() {
                         } else {
                             permission.launch(Manifest.permission.CAMERA)
                         }
-                    }) { Text(text = if (tracking) "关闭跟随" else "实验跟随") }
+                    }) { Text(text = if (tracking) "关闭跟随" else "实验跟随（最多 3 人）") }
                     Button(onClick = {
                         preview = !preview
                         tracking = false
-                        target = null
+                        people = emptyList()
                         demo = null
-                        mediaTarget = null
+                        mediaTargets = emptyList()
                         message = readyMessage
                         Log.i("BananaMR", "preview=$preview")
                     }) { Text(text = if (preview) "关闭预览" else "预览模型") }
@@ -153,7 +155,7 @@ fun HomeStage() {
                 if (emulator) AnchorComponent.TrackingMode.ONCE else AnchorComponent.TrackingMode.CONTINUOUS
         }
     }
-    var model by remember { mutableStateOf<Entity?>(null) }
+    var models by remember { mutableStateOf(emptyList<Entity>()) }
     var previewModel by remember { mutableStateOf<Entity?>(null) }
     SpatialView(
         modifier = Modifier.size(1.dp),
@@ -175,15 +177,17 @@ fun HomeStage() {
             }
             content.addEntity(previewAnchor)
             try {
-                model = Entity.loadSuspend("asset://SpatialML/banana/banana.glb").apply {
-                    enabled = false
-                    anchor.addChild(this)
+                models = List(MAX_PEOPLE) {
+                    Entity.loadSuspend("asset://SpatialML/banana/banana.glb").apply {
+                        enabled = false
+                        anchor.addChild(this)
+                    }
                 }
                 previewModel = Entity.loadSuspend("asset://SpatialML/banana/banana.glb").apply {
                     enabled = false
                     previewAnchor.addChild(this)
                 }
-                Log.i("BananaMR", "banana_model_loaded")
+                Log.i("BananaMR", "banana_model_loaded slots=${models.size}")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -192,17 +196,17 @@ fun HomeStage() {
             }
         },
         update = { _, _ ->
-            if (tracking) {
-                target?.let { anchor.components.get<AnchorComponent>()?.positionOffset = it }
-            }
-            model?.let { entity ->
-                mediaTarget?.let { detection ->
+            models.forEachIndexed { slot, entity ->
+                val live = if (tracking) people.firstOrNull { it.slot == slot } else null
+                val sample = if (tracking) null else mediaTargets.getOrNull(slot)
+                val position = live?.position ?: sample?.position
+                if (position != null && !preview) {
                     entity.components.get<TransformComponent>()?.apply {
-                        setPosition(detection.position)
-                        setScaleVector(detection.scale)
+                        setPosition(position)
+                        setScaleVector(sample?.scale ?: Vector3(1f, 1f, 1f))
                     }
                 }
-                entity.enabled = !preview && (if (tracking) target != null else mediaTarget != null)
+                entity.enabled = !preview && position != null
             }
             previewModel?.enabled = preview
         },
