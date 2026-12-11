@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,8 +36,11 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 private class DemoRun(val media: DemoMedia)
+
+private const val DIAGNOSTIC_TAG = "BananaMRDiag"
 
 @Composable
 fun HomeStage() {
@@ -52,14 +56,52 @@ fun HomeStage() {
     var preview by remember { mutableStateOf(false) }
     var tracking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf(readyMessage) }
-    var people by remember { mutableStateOf(emptyList<TrackedPerson>()) }
+    var liveFrame by remember { mutableStateOf<LiveTrackingFrame?>(null) }
     var mediaTargets by remember { mutableStateOf(emptyList<DemoTarget>()) }
+    var sampleFrame by remember { mutableStateOf<Pair<Int, Long>?>(null) }
     var demo by remember { mutableStateOf<DemoRun?>(null) }
+    var diagnostics by remember { mutableStateOf(false) }
+    var enabledModels by remember { mutableStateOf(0) }
+    var diagnosticLines by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(diagnostics) {
+        if (!diagnostics) {
+            diagnosticLines = emptyList()
+            return@LaunchedEffect
+        }
+        var lastLogAt = -1000L
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            val live = liveFrame.takeIf { tracking }
+            val sample = sampleFrame.takeIf { !tracking && !preview && demo != null }
+            val mode = when {
+                tracking -> "live"
+                preview -> "preview"
+                demo != null -> "sample"
+                else -> "idle"
+            }
+            val detected = live?.candidates ?: sample?.first
+            val depth = live?.validDepth
+            val ids = live?.people?.joinToString(",") { it.id.toString() }?.ifEmpty { "-" } ?: "-"
+            val ageMs = (live?.receivedAtMs ?: sample?.second)?.let { now - it }
+            diagnosticLines = listOf(
+                "诊断 · 检出 ${detected ?: "—"} / 有效深度 ${depth ?: "—"} / 已显示 $enabledModels",
+                "轨迹 ID $ids · 上次结果 ${ageMs?.let { "$it ms 前" } ?: "—"}",
+            )
+            if (now - lastLogAt >= 1000) {
+                Log.i(DIAGNOSTIC_TAG, "summary mode=$mode candidates=${detected ?: "na"} " +
+                    "valid_depth=${depth ?: "na"} visible=$enabledModels ids=$ids age_ms=${ageMs ?: "na"} " +
+                    "status=${if (preview) "预览" else message}")
+                lastLogAt = now
+            }
+            delay(500)
+        }
+    }
     fun startDemo(media: DemoMedia) {
         preview = false
         tracking = false
-        people = emptyList()
+        liveFrame = null
         mediaTargets = emptyList()
+        sampleFrame = null
         demo = DemoRun(media)
     }
     LaunchedEffect(demo) {
@@ -69,6 +111,7 @@ fun HomeStage() {
         try {
             detectDemoMedia(context.applicationContext, media) { detections ->
                 mediaTargets = detections
+                sampleFrame = detections.size to SystemClock.elapsedRealtime()
                 message = "${media.label} · " + when {
                     detections.isEmpty() -> "未检测到人"
                     detections.size > 1 -> "检测到 ${detections.size} 人"
@@ -85,6 +128,7 @@ fun HomeStage() {
         } catch (error: Exception) {
             Log.e("BananaMR", "cpu_media_failed", error)
             mediaTargets = emptyList()
+            sampleFrame = null
             message = "${media.label} · 检测失败"
         }
     }
@@ -95,12 +139,12 @@ fun HomeStage() {
     LaunchedEffect(tracking) {
         if (tracking) {
             try {
-                trackPeople(context.applicationContext, { message = it }, { people = it })
+                trackPeople(context.applicationContext, { message = it }, { liveFrame = it })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.e("BananaMR", "SpatialML unavailable", error)
-                people = emptyList()
+                liveFrame = null
                 tracking = false
                 message = "跟随不可用，请确认使用 Space Pro 真机"
             }
@@ -126,7 +170,7 @@ fun HomeStage() {
                         preview = false
                         if (tracking) {
                             tracking = false
-                            people = emptyList()
+                            liveFrame = null
                             message = "跟随已关闭"
                         } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                             PackageManager.PERMISSION_GRANTED
@@ -139,13 +183,18 @@ fun HomeStage() {
                     Button(onClick = {
                         preview = !preview
                         tracking = false
-                        people = emptyList()
+                        liveFrame = null
                         demo = null
                         mediaTargets = emptyList()
+                        sampleFrame = null
                         message = readyMessage
                         Log.i("BananaMR", "preview=$preview")
                     }) { Text(text = if (preview) "关闭预览" else "预览模型") }
+                    Button(onClick = { diagnostics = !diagnostics }) {
+                        Text(text = if (diagnostics) "关闭诊断" else "开启诊断")
+                    }
                 }
+                if (diagnostics) diagnosticLines.forEach { Text(text = it) }
             }
         }
     }
@@ -196,8 +245,9 @@ fun HomeStage() {
             }
         },
         update = { _, _ ->
+            var enabledCount = 0
             models.forEachIndexed { slot, entity ->
-                val live = if (tracking) people.firstOrNull { it.slot == slot } else null
+                val live = if (tracking) liveFrame?.people?.firstOrNull { it.slot == slot } else null
                 val sample = if (tracking) null else mediaTargets.getOrNull(slot)
                 val position = live?.position ?: sample?.position
                 if (position != null && !preview) {
@@ -207,8 +257,10 @@ fun HomeStage() {
                     }
                 }
                 entity.enabled = !preview && position != null
+                if (entity.enabled) enabledCount++
             }
             previewModel?.enabled = preview
+            enabledModels = enabledCount + if (preview && previewModel != null) 1 else 0
         },
     )
 }

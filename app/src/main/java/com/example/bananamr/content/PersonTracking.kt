@@ -13,10 +13,41 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal data class TrackingReadback(val candidateCount: Int, val observations: List<Vector3>) {
+    companion object {
+        const val VALUE_COUNT = MAX_PEOPLE * 4 + 1
+
+        fun decode(values: FloatArray): TrackingReadback {
+            require(values.size == VALUE_COUNT)
+            val count = values.last()
+            require(count in 0f..MAX_PEOPLE.toFloat() && count == count.toInt().toFloat()) {
+                "Invalid candidate count: $count"
+            }
+            val observations = buildList {
+                for (i in 0 until MAX_PEOPLE) {
+                    val offset = i * 4
+                    if (!(offset until offset + 4).all { values[it].isFinite() }) continue
+                    val z = values[offset + 3]
+                    if (values[offset] <= .85f || z >= -.45f || z <= -5f) continue
+                    add(Vector3(values[offset + 1], values[offset + 2], z + .22f))
+                }
+            }
+            return TrackingReadback(count.toInt(), observations)
+        }
+    }
+}
+
+internal data class LiveTrackingFrame(
+    val candidates: Int,
+    val validDepth: Int,
+    val people: List<TrackedPerson>,
+    val receivedAtMs: Long,
+)
+
 internal suspend fun trackPeople(
     context: Context,
     status: (String) -> Unit,
-    publish: (List<TrackedPerson>) -> Unit,
+    publish: (LiveTrackingFrame) -> Unit,
 ) {
     status("正在启动真人跟随…")
     // The Mixed Stage needs time to acquire the camera before starting SpatialML.
@@ -50,27 +81,20 @@ internal suspend fun trackPeople(
             checkNotNull(withTimeoutOrNull(1200) {
                 inference.pipeline.submit(inference.submitBindings, null, null)
                 output.readbackContentSuspend().use { content ->
-                    content[0 until MAX_PEOPLE * 4].asFloatArray()
+                    content[0 until TrackingReadback.VALUE_COUNT].asFloatArray()
                 }
             }) { "Person result timed out" }
         }
-        val observations = buildList {
-            for (i in 0 until MAX_PEOPLE) {
-                val offset = i * 4
-                if (!(offset until offset + 4).all { next[it].isFinite() }) continue
-                val z = next[offset + 3]
-                if (next[offset] <= .85f || z >= -.45f || z <= -5f) continue
-                add(Vector3(next[offset + 1], next[offset + 2], z + .22f))
-            }
-        }
-        val people = tracker.update(observations, SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        val readback = TrackingReadback.decode(next)
+        val people = tracker.update(readback.observations, now)
         val ids = people.map { it.id }
         if (ids != previousIds) {
             Log.i("BananaMR", "people_readback count=${people.size} ids=${ids.joinToString(",")}")
             status(if (people.isEmpty()) "正在寻找视野中的人" else "实验跟随 · ${people.size} 人")
         }
         previousIds = ids
-        publish(people)
+        publish(LiveTrackingFrame(readback.candidateCount, readback.observations.size, people, now))
         delay(50)
     }
 }

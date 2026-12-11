@@ -1,4 +1,4 @@
-# BananaMR v0.2.0
+# BananaMR v0.2.1
 
 PICO Space Pro 上的多人混合现实原型。开启「实验跟随（最多 3 人）」并授权相机后，应用对视野内最多 3 名有有效深度的候选人分别叠加约 1.8 米高的 3D 香蕉。保留现实环境透视；关闭跟随即清空香蕉并停止提交推理任务。见[真机测试指引](verification/headset-test.md)。
 
@@ -30,7 +30,7 @@ pico-cli app launch com.example.bananamr --device <头显序列号>
 
 ## 真机验收
 
-参见[真机测试指引](verification/headset-test.md)中的安装、同框、交叉、出入画及屏幕误检步骤。
+点「开启诊断」查看测距前检出数、有效深度数、已启用模型数、临时轨迹 ID 和结果更新时间。诊断开启时可通过 ADB 导出 `BananaMRDiag` 摘要。参见[真机测试指引](verification/headset-test.md)中的安装、日志导出、同框、交叉、出入画及屏幕误检步骤。
 
 ## 处理路径
 

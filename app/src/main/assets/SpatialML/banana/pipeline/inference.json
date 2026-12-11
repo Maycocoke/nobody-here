@@ -138,7 +138,7 @@
     },
     "tracking_result": {
       "dimensions": [
-        12
+        13
       ],
       "channels": 1,
       "data_type": 6,
@@ -350,7 +350,7 @@
         }
       ],
       "attrs": [
-        "var point;\nvar detected;\nvar result;\nfor (var i = 0; i < 3; i++) {\n    var p = i * 3, r = i * 4;\n    var valid = detected[i] > 0.0 && point[p + 2] < -0.45 && point[p + 2] > -5.0\n        && Math.abs(point[p]) < 5.0 && Math.abs(point[p + 1]) < 4.0;\n    result[r] = valid ? detected[i] : 0.0;\n    result[r + 1] = valid ? point[p] : 0.0;\n    result[r + 2] = valid ? -point[p + 1] : 0.0;\n    result[r + 3] = valid ? point[p + 2] : 0.0;\n}"
+        "var point;\nvar detected;\nvar result;\nvar candidateCount = 0;\nfor (var i = 0; i < 3; i++) {\n    var p = i * 3, r = i * 4;\n    if (detected[i] > 0.0) candidateCount++;\n    var valid = detected[i] > 0.0 && point[p + 2] < -0.45 && point[p + 2] > -5.0\n        && Math.abs(point[p]) < 5.0 && Math.abs(point[p + 1]) < 4.0;\n    result[r] = valid ? detected[i] : 0.0;\n    result[r + 1] = valid ? point[p] : 0.0;\n    result[r + 2] = valid ? -point[p + 1] : 0.0;\n    result[r + 3] = valid ? point[p + 2] : 0.0;\n}\nresult[12] = candidateCount;"
       ]
     }
   ],

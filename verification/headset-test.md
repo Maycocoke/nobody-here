@@ -1,6 +1,6 @@
-# BananaMR v0.2.0 · PICO Space Pro 真机测试
+# BananaMR v0.2.1 · PICO Space Pro 真机测试
 
-此包是给 **PICO Space Pro / PICO OS 6** 的签名调试 APK，应用包名 `com.example.bananamr`，版本号 `0.2.0`（versionCode 7，ARM64）。它尝试同时给最多 3 名现场候选人叠加香蕉。APK 构建、管线静态校验、模拟器三人推理和轨迹单测已通过；**尚未连接真机运行**。
+此包是给 **PICO Space Pro / PICO OS 6** 的签名调试 APK，应用包名 `com.example.bananamr`，版本号 `0.2.1`（versionCode 8，ARM64）。它尝试同时给最多 3 名现场候选人叠加香蕉。相较 v0.2.0，仅增加诊断面板和摘要日志，沿用原检测模型、阈值和跟随策略。**尚未连接真机运行**。
 
 ## 1. 安装并打开
 
@@ -11,11 +11,12 @@
 ```bash
 pico-cli device list
 PICO_DEVICE='你的头显序列号'
-pico-cli app install ./BananaMR-v0.2.0-SpacePro-test.apk --device "$PICO_DEVICE" --replace
+pico-cli app install ./BananaMR-v0.2.1-SpacePro-test.apk --device "$PICO_DEVICE" --replace
 pico-cli app launch com.example.bananamr --device "$PICO_DEVICE"
 ```
 
 4. 戴上头显，在「大香蕉 MR · 多人测试」面板中先点 **预览模型**。保持模型不动，横移半步看侧面。关掉预览后点 **实验跟随（最多 3 人）**，按提示授予相机/空间数据访问权限。此时应保留现实环境透视。真机不会显示模拟器样例按钮。
+5. 点 **开启诊断**。面板会显示检出人数（去重后、测距前，最多 3 人）、通过深度筛选的人数、已启用的香蕉模型数、当前轨迹 ID 和距应用上一次收到结果的时间。`—` 表示无数据或不适用；`0` 表示已收到结果但该项为零。预览模式下一根香蕉也计入「已显示」。
 
 ## 2. 按顺序测试
 
@@ -34,17 +35,19 @@ pico-cli app launch com.example.bananamr --device "$PICO_DEVICE"
 
 ## 3. 记录日志
 
-保持 USB 连接，在终端执行下列命令，复现问题后按 `Ctrl+C` 停止：
+保持 USB 连接和应用内「诊断」开启，在终端执行下列命令，复现问题后按 `Ctrl+C` 停止。命令将摘要和相关错误保存到本地文件；不导出相机画面。
 
 ```bash
-adb -s "$PICO_DEVICE" logcat -v threadtime BananaMR:I AndroidRuntime:E '*:S' \
-  | tee BananaMR-v0.2.0-headset.log
+adb -s "$PICO_DEVICE" logcat -v threadtime BananaMRDiag:I BananaMR:I AndroidRuntime:E '*:S' \
+  | tee BananaMR-v0.2.1-headset.log
 ```
 
 如果 Mac 提示找不到 `adb`，可用 `"$HOME/Library/Android/sdk/platform-tools/adb"` 代替。
 
 - `people_pipeline_loaded max=3`：真机管线已经加载，不能单独证明相机、深度或跟随成功。
 - `people_readback count=2 ids=1,2`：本轮有两个有效深度目标。ID 是当前跟随会话的临时轨迹号，不做身份识别；人数或 ID 变化时才打印这行。
+- `summary mode=live candidates=3 valid_depth=1 visible=1 ids=2 age_ms=42`：检测环节留下 3 人，但只有 1 人有有效深度。`visible` 是应用已启用的模型数，不表示模型一定在视野内或已经贴合真人。`age_ms` 从应用收到结果算起，不等于从相机曝光到屏幕显示的延迟。开启诊断时约每秒记录一次；关闭后停止生成摘要。
+- 若 `candidates=0`，先让单人正面入画复测。若 `candidates` 持续大于 `valid_depth`，先看距离和双目测距。若 `valid_depth` 持续大于 `visible`，保留日志检查模型加载和显示状态。
 - 若面板提示跟随不可用，保留 `SpatialML unavailable` 的完整错误和头显系统版本。若管线已加载但始终为 `count=0`，先按表格的单人场景复测，再保留日志。
 
 回传时，最好附上系统版本、测试场景、参与人数、与头显的大致距离、观察到的异常，以及对应时间点的日志。
