@@ -1,6 +1,6 @@
-# BananaMR v0.2.1 · PICO Space Pro 真机测试
+# BananaMR v0.2.2 · PICO Space Pro 真机测试
 
-此包是给 **PICO Space Pro / PICO OS 6** 的签名调试 APK，应用包名 `com.example.bananamr`，版本号 `0.2.1`（versionCode 8，ARM64）。它尝试同时给最多 3 名现场候选人叠加香蕉。相较 v0.2.0，仅增加诊断面板和摘要日志，沿用原检测模型、阈值和跟随策略。**尚未连接真机运行**。
+此包是给 **PICO Space Pro / PICO OS 6** 的签名调试 APK，应用包名 `com.example.bananamr`，版本号 `0.2.2`（versionCode 9，ARM64）。本版增加可开关的香蕉声实验，人物检测与诊断沿用 v0.2.1。**尚未连接真机运行**。
 
 ## 1. 安装并打开
 
@@ -11,7 +11,7 @@
 ```bash
 pico-cli device list
 PICO_DEVICE='你的头显序列号'
-pico-cli app install ./BananaMR-v0.2.1-SpacePro-test.apk --device "$PICO_DEVICE" --replace
+pico-cli app install ./BananaMR-v0.2.2-SpacePro-test.apk --device "$PICO_DEVICE" --replace
 pico-cli app launch com.example.bananamr --device "$PICO_DEVICE"
 ```
 
@@ -38,8 +38,8 @@ pico-cli app launch com.example.bananamr --device "$PICO_DEVICE"
 保持 USB 连接和应用内「诊断」开启，在终端执行下列命令，复现问题后按 `Ctrl+C` 停止。命令将摘要和相关错误保存到本地文件；不导出相机画面。
 
 ```bash
-adb -s "$PICO_DEVICE" logcat -v threadtime BananaMRDiag:I BananaMR:I AndroidRuntime:E '*:S' \
-  | tee BananaMR-v0.2.1-headset.log
+adb -s "$PICO_DEVICE" logcat -v threadtime BananaMRDiag:I BananaMRVoice:I BananaMR:I AndroidRuntime:E '*:S' \
+  | tee BananaMR-v0.2.2-headset.log
 ```
 
 如果 Mac 提示找不到 `adb`，可用 `"$HOME/Library/Android/sdk/platform-tools/adb"` 代替。
@@ -51,3 +51,11 @@ adb -s "$PICO_DEVICE" logcat -v threadtime BananaMRDiag:I BananaMR:I AndroidRunt
 - 若面板提示跟随不可用，保留 `SpatialML unavailable` 的完整错误和头显系统版本。若管线已加载但始终为 `count=0`，先按表格的单人场景复测，再保留日志。
 
 回传时，最好附上系统版本、测试场景、参与人数、与头显的大致距离、观察到的异常，以及对应时间点的日志。
+
+## 4. 香蕉声实验
+
+1. 点「试听香蕉声」，确认头显扬声器能播出下滑的「bana～na～na～」。此按钮不请求麦克风。
+2. 在安静房间点「开启香蕉声」并允许麦克风。请一人在近处用正常音量说一句话，停一会儿，再说第二句。确认两次都能触发，静默时不播放，香蕉声也不会触发自己。
+3. 点「关闭香蕉声」，确认继续说话也不再触发。拒绝麦克风权限时应仍可试听。
+4. 再用背景噪声、电视对话和多人说话验证误触发。当前是简单的声音活动检测，可能被噪声或电视对话触发，也不和某根香蕉绑定。现实原声仍能听到。
+5. 看 `BananaMRVoice` 日志：`microphone_started` / `microphone_released` 表示麦克风生命周期，`playback_started source=microphone` 表示由现场声音触发（`source=preview` 则是试听按钮）。日志不包含麦克风音频。

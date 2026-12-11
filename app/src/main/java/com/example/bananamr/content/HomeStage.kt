@@ -23,6 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.pico.spatial.core.ecs.AnchorComponent
 import com.pico.spatial.core.ecs.AnchorEntity
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
@@ -45,6 +48,7 @@ private const val DIAGNOSTIC_TAG = "BananaMRDiag"
 @Composable
 fun HomeStage() {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val emulator = Build.DEVICE.startsWith("pico_spaceos_emulator") ||
         Build.FINGERPRINT.contains("pico_spaceos_emulator")
     val demoAvailable = emulator && (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -61,6 +65,37 @@ fun HomeStage() {
     var sampleFrame by remember { mutableStateOf<Pair<Int, Long>?>(null) }
     var demo by remember { mutableStateOf<DemoRun?>(null) }
     var diagnostics by remember { mutableStateOf(false) }
+    var voiceEnabled by remember { mutableStateOf(false) }
+    var audition by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf("") }
+    val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        voiceEnabled = granted
+        voiceStatus = if (granted) "正在启动麦克风…" else "未授权麦克风，可试听香蕉声"
+    }
+    LaunchedEffect(voiceEnabled, audition, lifecycle) {
+        val playingPreview = audition
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                if (playingPreview) {
+                    voiceStatus = "正在试听香蕉声…"
+                    playBananaVoice(context.applicationContext, "preview")
+                    voiceStatus = "试听完成"
+                } else if (voiceEnabled) {
+                    listenForBananaVoice(context.applicationContext) { listening ->
+                        voiceStatus = if (listening) "香蕉声 · 正在听现场声音" else "香蕉声 · 正在播放"
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("BananaMRVoice", "audio_failed", error)
+                voiceStatus = if (playingPreview) "试听失败" else "麦克风不可用，可试听香蕉声"
+                if (!playingPreview) voiceEnabled = false
+            } finally {
+                if (playingPreview) audition = false
+            }
+        }
+    }
     var enabledModels by remember { mutableStateOf(0) }
     var diagnosticLines by remember { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(diagnostics) {
@@ -195,6 +230,23 @@ fun HomeStage() {
                     }
                 }
                 if (diagnostics) diagnosticLines.forEach { Text(text = it) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { audition = true }) { Text(text = "试听香蕉声") }
+                    if (!emulator) Button(enabled = !audition, onClick = {
+                        if (voiceEnabled) {
+                            voiceEnabled = false
+                            voiceStatus = "香蕉声已关闭"
+                        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            voiceStatus = "正在启动麦克风…"
+                            voiceEnabled = true
+                        } else {
+                            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }) { Text(text = if (voiceEnabled) "关闭香蕉声" else "开启香蕉声") }
+                }
+                if (voiceStatus.isNotEmpty()) Text(text = voiceStatus)
             }
         }
     }

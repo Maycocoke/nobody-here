@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.bananamr"
         minSdk = 35
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.2.1"
+        versionCode = 9
+        versionName = "0.2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }
@@ -48,6 +48,7 @@ dependencies {
     implementation(libs.spatial.ml.securemr)
     implementation(libs.spatial.ml.readback)
     implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("com.google.ai.edge.litert:litert:1.4.1")
     implementation(libs.androidx.core.ktx)
     implementation(platform(libs.spatial.bom))
