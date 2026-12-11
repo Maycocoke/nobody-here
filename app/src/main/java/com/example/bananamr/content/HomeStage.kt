@@ -26,9 +26,7 @@ import com.pico.spatial.core.ecs.AnchorComponent
 import com.pico.spatial.core.ecs.AnchorEntity
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.Entity
-import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.anchor.AnchorTarget
-import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.PicoTheme
@@ -38,7 +36,6 @@ import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
 import kotlinx.coroutines.CancellationException
 
 private class DemoRun(val media: DemoMedia)
-private val PREVIEW_ANGLES = listOf(0f, 60f, 120f, 180f, 240f, 300f)
 
 @Composable
 fun HomeStage() {
@@ -52,7 +49,6 @@ fun HomeStage() {
         else -> "跟随为实验功能，尚未排除屏幕人物"
     }
     var preview by remember { mutableStateOf(false) }
-    var previewAngle by remember { mutableStateOf(0) }
     var tracking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf(readyMessage) }
     var target by remember { mutableStateOf<Vector3?>(null) }
@@ -109,7 +105,7 @@ fun HomeStage() {
         PicoTheme {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text = if (demoAvailable) "大香蕉 MR · 模拟器测试" else "大香蕉 MR")
-                Text(text = if (preview) "模型预览 · ${PREVIEW_ANGLES[previewAngle].toInt()}°" else message)
+                Text(text = if (preview) "空间预览 · 移动视角看侧面" else message)
                 if (demoAvailable) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         DemoMedia.entries.forEach { sample ->
@@ -135,7 +131,6 @@ fun HomeStage() {
                     }) { Text(text = if (tracking) "关闭跟随" else "实验跟随") }
                     Button(onClick = {
                         preview = !preview
-                        previewAngle = 0
                         tracking = false
                         target = null
                         demo = null
@@ -143,21 +138,18 @@ fun HomeStage() {
                         message = readyMessage
                         Log.i("BananaMR", "preview=$preview")
                     }) { Text(text = if (preview) "关闭预览" else "预览模型") }
-                    if (preview) Button(onClick = {
-                        previewAngle = (previewAngle + 1) % PREVIEW_ANGLES.size
-                    }) { Text(text = "转个角度") }
                 }
             }
         }
     }
-    val modelPivot = remember { Entity() }
     val anchor = remember {
         AnchorEntity(AnchorTarget.createCameraTarget()).apply {
             components.get<AnchorComponent>()?.trackingMode = AnchorComponent.TrackingMode.CONTINUOUS
         }
     }
     var model by remember { mutableStateOf<Entity?>(null) }
-    val position = if (preview) Vector3(0.60f, -0.10f, -2.35f) else if (tracking) target else mediaTarget
+    var previewModel by remember { mutableStateOf<Entity?>(null) }
+    val position = if (tracking) target else mediaTarget
     SpatialView(
         modifier = Modifier.size(1.dp),
         initial = { content, _ ->
@@ -170,11 +162,21 @@ fun HomeStage() {
             }
             content.addEntity(controls)
             content.addEntity(anchor)
-            anchor.addChild(modelPivot)
+            val previewAnchor = AnchorEntity(AnchorTarget.createCameraTarget()).apply {
+                components.get<AnchorComponent>()?.apply {
+                    positionOffset = Vector3(0.60f, -0.10f, -2.35f)
+                    trackingMode = AnchorComponent.TrackingMode.ONCE
+                }
+            }
+            content.addEntity(previewAnchor)
             try {
                 model = Entity.loadSuspend("asset://SpatialML/banana/banana.glb").apply {
                     enabled = false
-                    modelPivot.addChild(this)
+                    anchor.addChild(this)
+                }
+                previewModel = Entity.loadSuspend("asset://SpatialML/banana/banana.glb").apply {
+                    enabled = false
+                    previewAnchor.addChild(this)
                 }
                 Log.i("BananaMR", "banana_model_loaded")
             } catch (cancelled: CancellationException) {
@@ -188,9 +190,8 @@ fun HomeStage() {
             if (position != null) {
                 anchor.components.get<AnchorComponent>()?.positionOffset = position
             }
-            modelPivot.components[TransformComponent::class.java]
-                ?.setEulerAngles(EulerAngles(0f, if (preview) PREVIEW_ANGLES[previewAngle] else 0f, 0f))
-            model?.enabled = position != null
+            model?.enabled = !preview && position != null
+            previewModel?.enabled = preview
         },
     )
 }
