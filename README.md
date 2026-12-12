@@ -1,10 +1,12 @@
-# BananaMR v0.2.3
+# BananaMR v0.2.4
 
-PICO Space Pro 上的多人混合现实原型。开启「实验跟随（最多 3 人）」并授权相机后，应用对视野内最多 3 名有有效深度的候选人分别叠加约 1.8 米高的 3D 香蕉。保留现实环境透视；关闭跟随即清空香蕉并停止提交推理任务。见[真机测试指引](verification/headset-test.md)。
+项目资料见[文档索引](docs/README.md)。
+
+PICO Space Pro 上的多人混合现实原型。开启「实验跟随（最多 3 人）」并授权相机后，应用对视野内最多 3 名有有效深度的候选人分别叠加约 1.8 米高的 3D 香蕉。保留现实环境透视；关闭跟随即清空香蕉并停止提交推理任务。见[真机测试指引](docs/headset-test.md)。
 
 「预览模型」把香蕉固定在进入空间时确定的位置。移动视点可以看到侧面；只有转头而没有移动时，只会改变朝向，不会绕到香蕉旁边。预览不申请相机权限。香蕉使用有厚度的闭合网格，果皮纹理预先烘入明暗；它不会随现场光线变化。`python3 tools/generate_banana.py` 可重新生成同一模型。
 
-已验证：APK 构建、SpatialML 管线包校验、模拟器启动、[香蕉模型预览](verification/emulator-preview.png)和系统相机授权弹窗。Space Pro 真机的推理和跟随效果尚未验证。
+已验证：APK 构建、SpatialML 管线包校验、模拟器启动和[香蕉模型预览](verification/emulator-preview.png)。Space Pro 真机已验证相机与空间数据授权，以及管线加载和结果回读；尚未确认成功检出并跟随真人。
 
 ## 在模拟器跑真实推理
 
@@ -30,12 +32,12 @@ pico-cli app launch com.example.bananamr --device <头显序列号>
 
 ## 真机验收
 
-点「开启诊断」查看测距前检出数、有效深度数、已启用模型数、临时轨迹 ID 和结果更新时间。诊断开启时可通过 ADB 导出 `BananaMRDiag` 摘要。参见[真机测试指引](verification/headset-test.md)中的安装、日志导出、同框、交叉、出入画及屏幕误检步骤。
+点「开启诊断」查看测距前检出数、有效深度数、已启用模型数、临时轨迹 ID 和结果更新时间。诊断开启时可通过 ADB 导出 `BananaMRDiag` 摘要。参见[真机测试指引](docs/headset-test.md)中的安装、日志导出、同框、交叉、出入画及屏幕误检步骤。
 
 「试听香蕉声」无需麦克风，模拟器和真机都可使用。真机点「开启香蕉声」并授权麦克风后，近处说话可触发一段合成的「bana～na～na～」。这个模式默认关闭，不保存或上传麦克风音频；播放与短冷却期间暂停采集。它用简单的声音活动门限，不识别具体说话人，不区分现场说话和扬声器声音，也不能消除耳朵直接听到的原声。用 `python3 tools/generate_banana_voice.py` 可重建试听音效。
 
 ## 处理路径
 
-PICO SpatialML 内处理双目图像。人体检测候选去重后，最多对 3 人各取 5 个点做同帧双目定位。躯干参考点需相对周边采样面一致凸出才放行；缺点、近似平面或深度不一致则不显示。应用只回读通过筛选的分数、坐标和汇总计数；不回读、保存或传出图像。应用用帧间位置和速度维护临时轨迹 ID。真机仍使用持续相机锚点，未实现相机曝光时刻的 Stage 重投影。立体筛选尚未在真机上校准，不能视为已排除所有屏幕人物。见[功能差距与迭代顺序](verification/product-gap.md)。
+PICO SpatialML 内处理双目图像。人体检测候选去重后，最多对 3 人各取 5 个点做同帧双目定位。躯干参考点需相对周边采样面一致凸出才放行；缺点、近似平面或深度不一致则不显示。应用只回读通过筛选的分数、坐标和汇总计数；不回读、保存或传出图像。应用用帧间位置和速度维护临时轨迹 ID。真机仍使用持续相机锚点，未实现相机曝光时刻的 Stage 重投影。立体筛选尚未在真机上校准，不能视为已排除所有屏幕人物。见[功能差距与迭代顺序](docs/product-gap.md)。
 
 人体模型和预处理来自 [PICO PosePipelineApp](https://github.com/Pico-Developer/PICO-Spatial-SDK-Sample-SpatialML/tree/5730a02c9fc07119b32d42dc4d74defa9cbfa0e5/PosePipelineApp)。双目算子接线参考 [PICO Face MediaPipe Spatial Pipeline](https://huggingface.co/picoxr/face-mediapipe-pipeline/tree/6ca583b360a9c3270b6fad8e3901565a2ddb96bb)。相关许可见 `app/src/main/assets/SpatialML/banana/`。

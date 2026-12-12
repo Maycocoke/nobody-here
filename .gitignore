@@ -10,6 +10,9 @@ local.properties
 *.log
 .DS_Store
 
+# Local release packages and exported media
+/artifacts/
+
 # Android Studio generated files and folders
 captures/
 .externalNativeBuild/
