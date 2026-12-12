@@ -3,6 +3,7 @@ package com.example.bananamr.content
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ml.readback.readbackContentSuspend
 import com.pico.spatial.ml.securemr.SpatialMLInstance
@@ -12,17 +13,77 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
+
+private const val CAPTURE_TO_SUBMIT_OFFSET_NS = 12_000_000L
+private const val LEFT_CAMERA_X_OFFSET = 0.032f
+
+internal enum class ReplacementModel(
+    val label: String,
+    val assetUri: String,
+    val coverWidth: Float,
+    val coverHeight: Float,
+    val widthMargin: Float,
+    val heightMargin: Float,
+    val offsetX: Float,
+    val offsetY: Float,
+) {
+    PENGUIN("卡通企鹅", "asset://SpatialML/banana/penguin_body.glb", 0.88f, 1.80f, 1.18f, 1.12f, 0f, 0f),
+    BANANA("大香蕉", "asset://SpatialML/banana/banana.glb", 0.744f, 1.815f, 1.16f, 1.12f, 0.0133f, 0.0039f),
+}
+
+internal data class PersonPose(
+    val torsoRoll: Float = 0f,
+    val headRoll: Float = 0f,
+    val facingYawOffset: Float = 0f,
+    val leftArmAngle: Float = 0.25f,
+    val rightArmAngle: Float = 0.25f,
+)
+
+internal data class PersonObservation(
+    val position: Vector3,
+    val scale: Vector3,
+    val rotation: Quat = Quat.identity(),
+    val pose: PersonPose = PersonPose(),
+)
+
+internal fun bananaObservationFromMetricBox(
+    x: Float,
+    y: Float,
+    z: Float,
+    widthMeters: Float,
+    heightMeters: Float,
+    depthPadding: Float = -0.08f,
+    model: ReplacementModel = ReplacementModel.BANANA,
+    pose: PersonPose = PersonPose(),
+): PersonObservation {
+    val sx = (widthMeters * model.widthMargin / model.coverWidth).coerceIn(0.25f, 2.5f)
+    val sy = (heightMeters * model.heightMargin / model.coverHeight).coerceIn(0.25f, 2.2f)
+    val sz = sx.coerceIn(0.45f, 1.8f)
+    val position = Vector3(
+        x - model.offsetX * sx,
+        y - model.offsetY * sy,
+        z + depthPadding,
+    )
+    return PersonObservation(position, Vector3(sx, sy, sz), pose = pose)
+}
 
 internal data class TrackingReadback(
     val candidateCount: Int,
     val depthCount: Int,
-    val observations: List<Vector3>,
+    val observations: List<PersonObservation>,
 ) {
     companion object {
-        const val VALUE_COUNT = MAX_PEOPLE * 4 + 2
+        const val STRIDE = 11
+        const val VALUE_COUNT = MAX_PEOPLE * STRIDE + 2
 
-        fun decode(values: FloatArray): TrackingReadback {
-            require(values.size == VALUE_COUNT)
+        fun decode(
+            values: FloatArray,
+            model: ReplacementModel = ReplacementModel.BANANA,
+        ): TrackingReadback {
+            require(values.size == VALUE_COUNT) {
+                "Expected $VALUE_COUNT floats, got ${values.size}"
+            }
             fun count(index: Int, limit: Int): Int {
                 val value = values[index]
                 require(value in 0f..limit.toFloat() && value == value.toInt().toFloat()) {
@@ -34,11 +95,25 @@ internal data class TrackingReadback(
             val depthCount = count(VALUE_COUNT - 1, candidateCount)
             val observations = buildList {
                 for (i in 0 until MAX_PEOPLE) {
-                    val offset = i * 4
-                    if (!(offset until offset + 4).all { values[it].isFinite() }) continue
+                    val offset = i * STRIDE
+                    if (!(offset until offset + STRIDE).all { values[it].isFinite() }) continue
+                    val score = values[offset]
+                    val x = values[offset + 1]
+                    val y = values[offset + 2]
                     val z = values[offset + 3]
-                    if (values[offset] <= .85f || z >= -.45f || z <= -5f) continue
-                    add(Vector3(values[offset + 1], values[offset + 2], z + .22f))
+                    val w = values[offset + 4]
+                    val h = values[offset + 5]
+                    if (score < YOLO_SCORE_THRESHOLD || z >= -0.35f || z <= -6.5f || w <= 0f || h <= 0f) {
+                        continue
+                    }
+                    val pose = PersonPose(
+                        torsoRoll = values[offset + 6].coerceIn(-0.6f, 0.6f),
+                        headRoll = values[offset + 7].coerceIn(-1.0f, 1.0f),
+                        facingYawOffset = values[offset + 8].coerceIn(-kotlin.math.PI.toFloat(), kotlin.math.PI.toFloat()),
+                        leftArmAngle = values[offset + 9].coerceIn(0f, kotlin.math.PI.toFloat()),
+                        rightArmAngle = values[offset + 10].coerceIn(0f, kotlin.math.PI.toFloat()),
+                    )
+                    add(bananaObservationFromMetricBox(x, y, z, w, h, model = model, pose = pose))
                 }
             }
             require(observations.size <= depthCount)
@@ -50,17 +125,19 @@ internal data class TrackingReadback(
 internal data class LiveTrackingFrame(
     val candidates: Int,
     val validDepth: Int,
-    val passedGeometry: Int,
     val people: List<TrackedPerson>,
     val receivedAtMs: Long,
+    val inferMs: Long = 0L,
 )
 
 internal suspend fun trackPeople(
     context: Context,
+    poseHistory: StagePoseHistory,
+    modelProvider: () -> ReplacementModel,
     status: (String) -> Unit,
     publish: (LiveTrackingFrame) -> Unit,
 ) {
-    status("正在启动真人跟随…")
+    status("正在启动真人替换…")
     // The Mixed Stage needs time to acquire the camera before starting SpatialML.
     delay(1500)
     val instance = SpatialMLInstance.create(context)
@@ -88,6 +165,7 @@ internal suspend fun trackPeople(
     val tracker = PeopleTracker()
     var previousState: Pair<List<Int>, String>? = null
     while (true) {
+        val submitNs = System.nanoTime()
         val next = withContext(Dispatchers.Default) {
             checkNotNull(withTimeoutOrNull(1200) {
                 inference.pipeline.submit(inference.submitBindings, null, null)
@@ -96,23 +174,37 @@ internal suspend fun trackPeople(
                 }
             }) { "Person result timed out" }
         }
+        val doneNs = System.nanoTime()
+        val inferMs = (doneNs - submitNs) / 1_000_000L
         val now = SystemClock.elapsedRealtime()
-        val readback = TrackingReadback.decode(next)
-        val people = tracker.update(readback.observations, now)
+        val model = modelProvider()
+        val readback = TrackingReadback.decode(next, model)
+        val headPose = poseHistory.at(submitNs - CAPTURE_TO_SUBMIT_OFFSET_NS)
+        val people = if (headPose != null) {
+            val stageObservations = readback.observations.map { obs ->
+                val headRelative = Vector3(obs.position.x - LEFT_CAMERA_X_OFFSET, obs.position.y, obs.position.z)
+                val stagePos = cameraPointToStage(headPose, headRelative)
+                val stageRot = yawFacingHead(stagePos, headPose.position)
+                PersonObservation(stagePos, obs.scale, stageRot, obs.pose)
+            }
+            tracker.update(stageObservations, now)
+        } else {
+            emptyList()
+        }
         val ids = people.map { it.id }
         val message = when {
-            people.isNotEmpty() -> "实验跟随 · ${people.size} 人"
-            readback.depthCount > 0 -> "立体证据不足 · 暂不显示"
+            headPose == null -> "正在等待头显空间定位…"
+            people.isNotEmpty() -> "${model.label}替换 · ${people.size} 人"
             readback.candidateCount > 0 -> "已检出候选 · 等待有效测距"
             else -> "正在寻找视野中的人"
         }
         val state = ids to message
         if (state != previousState) {
-            Log.i("BananaMR", "people_readback count=${people.size} ids=${ids.joinToString(",")}")
+            Log.i("BananaMR", "people_readback count=${people.size} ids=${ids.joinToString(",")} infer_ms=$inferMs")
             status(message)
         }
         previousState = state
-        publish(LiveTrackingFrame(readback.candidateCount, readback.depthCount, readback.observations.size, people, now))
-        delay(50)
+        publish(LiveTrackingFrame(readback.candidateCount, readback.depthCount, people, now, inferMs))
+        yield()
     }
 }

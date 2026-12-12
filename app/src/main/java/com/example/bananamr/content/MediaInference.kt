@@ -19,8 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.tensorflow.lite.Interpreter
 
-private const val SIZE = 128
-private const val COUNT = 896
+private const val SIZE = YOLO_INPUT_SIZE
 private const val STEP_MS = 200L
 
 internal enum class DemoMedia(val label: String, val asset: String, val video: Boolean = false, val imageScale: Float = 1f) {
@@ -45,33 +44,24 @@ internal suspend fun detectDemoMedia(
     media: DemoMedia,
     publish: (List<DemoTarget>) -> Unit,
 ) = withContext(Dispatchers.Default) {
-    val estimator = lazy { DemoSilhouetteEstimator(loadModel(context, "demo/landmark.tflite")) }
-    try {
-        runDemo(context, media, { estimator.value }, publish)
-    } finally {
-        if (estimator.isInitialized()) estimator.value.close()
-    }
+    runDemo(context, media, publish)
 }
 
 private suspend fun runDemo(
     context: Context,
     media: DemoMedia,
-    estimator: () -> DemoSilhouetteEstimator,
     publish: (List<DemoTarget>) -> Unit,
 ) {
-    loadModel(context, "SpatialML/banana/model/detection.tflite").use { interpreter ->
+    loadModel(context, "SpatialML/banana/model/person_yolov8n_pose_320.tflite").use { interpreter ->
+        check(interpreter.outputTensorCount == 1 &&
+            interpreter.getOutputTensor(0).shape().toList() == listOf(1, 56, YOLO_ANCHOR_COUNT)) {
+            "Unexpected YOLO pose output"
+        }
         val input = ByteBuffer.allocateDirect(SIZE * SIZE * 3 * 4).order(ByteOrder.nativeOrder())
         val pixels = IntArray(SIZE * SIZE)
-        val scores = Array(1) { Array(COUNT) { FloatArray(1) } }
-        val coordinates = Array(1) { Array(COUNT) { FloatArray(12) } }
-        val output = (0 until interpreter.outputTensorCount).associateWith { index ->
-            when (interpreter.getOutputTensor(index).shape().toList()) {
-                listOf(1, COUNT, 1) -> scores
-                listOf(1, COUNT, 12) -> coordinates
-                else -> error("Unexpected detector output")
-            }
-        }
-        check(output.size == 2 && output.values.any { it === scores } && output.values.any { it === coordinates })
+        val rawOutput = Array(1) { Array(56) { FloatArray(YOLO_ANCHOR_COUNT) } }
+        val flatOutput = FloatArray(5 * YOLO_ANCHOR_COUNT)
+        val outputs = mapOf(0 to rawOutput)
 
         suspend fun process(frame: Bitmap, timeMs: Long) {
             val square = Bitmap.createScaledBitmap(frame, SIZE, SIZE, true)
@@ -84,16 +74,18 @@ private suspend fun runDemo(
                     input.putFloat((pixel and 255) / 255f)
                 }
                 input.rewind()
-                interpreter.runForMultipleInputsOutputs(arrayOf(input), output)
-                val candidates = selectDemoCandidates(scores[0], coordinates[0])
+                interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)
+                for (channel in 0 until 5) {
+                    rawOutput[0][channel].copyInto(flatOutput, channel * YOLO_ANCHOR_COUNT)
+                }
+                val candidates = selectYoloCandidates(flatOutput)
                 val targets = candidates.map { candidate ->
-                    val outline = estimator().estimate(frame, candidate.hipX, candidate.hipY, candidate.dx, candidate.dy)
-                    val target = fitOnDemoPlane(candidate.x, candidate.y, outline)
-                    Log.d("BananaMR", "cpu_person frame_ms=$timeMs score=${candidate.score} u=${candidate.x} v=${candidate.y}" +
+                    val target = fitYoloOnDemoPlane(candidate)
+                    Log.d("BananaMR", "cpu_person frame_ms=$timeMs score=${candidate.score} u=${candidate.cx} v=${candidate.cy}" +
                         " fitted=${target.fitted} sx=${target.scale.x} sy=${target.scale.y}")
                     target
                 }
-                Log.i("BananaMR", "cpu_media frame_ms=$timeMs count=${targets.size} u=${candidates.joinToString(",") { it.x.toString() }}")
+                Log.i("BananaMR", "cpu_media frame_ms=$timeMs count=${targets.size} u=${candidates.joinToString(",") { it.cx.toString() }}")
                 withContext(Dispatchers.Main) { publish(targets) }
             } finally {
                 if (square !== frame) square.recycle()
@@ -152,21 +144,15 @@ private suspend fun runDemo(
     }
 }
 
-private fun fitOnDemoPlane(u: Float, v: Float, outline: DemoSilhouette?): DemoTarget {
-    val width = outline?.let { (it.right - it.left) * 2.8f } ?: 0f
-    val height = outline?.let { (it.bottom - it.top) * 1.8f } ?: 0f
-    if (outline == null || width < .05f || height < .15f) {
-        return DemoTarget(Vector3((u - .5f) * 2.8f, (.5f - v) * 1.8f, -2.1f), Vector3(1f, 1f, 1f), false)
-    }
-    // GLB bounds in meters from tools/generate_banana.py. Match independent extents,
-    // leaving a margin for segmentation error. This matches the box, not the actual silhouette.
-    val sx = (width * 1.16f / .744f).coerceIn(.20f, 3f)
-    val sy = (height * 1.12f / 1.815f).coerceIn(.20f, 2f)
-    val sz = sx.coerceIn(.45f, 1.6f)
-    return DemoTarget(
-        Vector3(((outline.left + outline.right) / 2f - .5f) * 2.8f - .0133f * sx,
-            (.5f - (outline.top + outline.bottom) / 2f) * 1.8f - .0039f * sy, -2.1f),
-        Vector3(sx, sy, sz),
-        true,
+private fun fitYoloOnDemoPlane(candidate: YoloCandidate): DemoTarget {
+    // Project onto the fixed demo plane using shared GLB metric bounds.
+    val obs = bananaObservationFromMetricBox(
+        x = (candidate.cx - .5f) * 2.8f,
+        y = (.5f - candidate.cy) * 1.8f,
+        z = -2.1f,
+        widthMeters = candidate.w * 2.8f,
+        heightMeters = candidate.h * 1.8f,
+        depthPadding = 0f,
     )
+    return DemoTarget(obs.position, obs.scale, true)
 }

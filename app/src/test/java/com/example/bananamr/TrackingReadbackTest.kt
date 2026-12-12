@@ -1,30 +1,102 @@
 package com.example.bananamr
 
+import com.example.bananamr.content.MAX_PEOPLE
+import com.example.bananamr.content.ReplacementModel
 import com.example.bananamr.content.TrackingReadback
+import com.example.bananamr.content.YOLO_ANCHOR_COUNT
+import com.example.bananamr.content.selectYoloCandidates
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class TrackingReadbackTest {
     @Test
-    fun countsCandidatesBeforeDepthWithoutTreatingInvalidRowsAsPeople() {
-        val readback = TrackingReadback.decode(floatArrayOf(
-            1.2f, .3f, .1f, -2f,
-            0f, 0f, 0f, 0f,
-            0f, 0f, 0f, 0f,
-            3f, 2f,
-        ))
+    fun decodesMetricBoxesAndCountsCandidatesBeforeDepth() {
+        val payload = FloatArray(TrackingReadback.VALUE_COUNT)
+        // Slot 0: valid person at (-2.0m) with 0.6m x 1.65m bounding box + pose angles
+        payload[0] = 0.88f
+        payload[1] = 0.30f
+        payload[2] = 0.10f
+        payload[3] = -2.00f
+        payload[4] = 0.60f
+        payload[5] = 1.65f
+        payload[6] = 0.18f
+        payload[7] = -0.22f
+        payload[8] = 0.55f
+        payload[9] = 1.40f
+        payload[10] = 0.35f
+        // Slot 1: score below threshold (filtered)
+        payload[11] = 0.20f
+        payload[12] = 0.50f
+        payload[13] = 0.10f
+        payload[14] = -2.00f
+        payload[15] = 0.60f
+        payload[16] = 1.65f
+        payload[TrackingReadback.VALUE_COUNT - 2] = 3f
+        payload[TrackingReadback.VALUE_COUNT - 1] = 2f
+
+        val readback = TrackingReadback.decode(payload)
         assertEquals(3, readback.candidateCount)
         assertEquals(2, readback.depthCount)
         assertEquals(1, readback.observations.size)
-        assertEquals(-1.78f, readback.observations.single().z, .001f)
+        val obs = readback.observations.single()
+        assertEquals(-2.08f, obs.position.z, 0.001f)
+        assertEquals(0.60f * 1.16f / 0.744f, obs.scale.x, 0.001f)
+        assertEquals(1.65f * 1.12f / 1.815f, obs.scale.y, 0.001f)
+        assertEquals(0.18f, obs.pose.torsoRoll, 0.001f)
+        assertEquals(-0.22f, obs.pose.headRoll, 0.001f)
+        assertEquals(0.55f, obs.pose.facingYawOffset, 0.001f)
+        assertEquals(1.40f, obs.pose.leftArmAngle, 0.001f)
+        assertEquals(0.35f, obs.pose.rightArmAngle, 0.001f)
     }
 
     @Test
     fun rejectsOldPayloadAndInvalidDiagnosticCount() {
-        assertThrows(IllegalArgumentException::class.java) { TrackingReadback.decode(FloatArray(13)) }
+        assertThrows(IllegalArgumentException::class.java) { TrackingReadback.decode(FloatArray(14)) }
         assertThrows(IllegalArgumentException::class.java) {
-            TrackingReadback.decode(FloatArray(14).apply { this[12] = 3.5f })
+            TrackingReadback.decode(FloatArray(TrackingReadback.VALUE_COUNT).apply {
+                this[TrackingReadback.VALUE_COUNT - 2] = MAX_PEOPLE + 0.5f
+            })
         }
+    }
+
+    @Test
+    fun selectsTopEightDistinctYoloPeopleWithNms() {
+        val output = FloatArray(5 * YOLO_ANCHOR_COUNT)
+        fun put(index: Int, cx: Float, cy: Float, w: Float, h: Float, score: Float) {
+            output[index] = cx
+            output[YOLO_ANCHOR_COUNT + index] = cy
+            output[2 * YOLO_ANCHOR_COUNT + index] = w
+            output[3 * YOLO_ANCHOR_COUNT + index] = h
+            output[4 * YOLO_ANCHOR_COUNT + index] = score
+        }
+        for (i in 0 until 10) {
+            put(i * 10, 20f + i * 30f, 160f, 24f, 140f, 0.92f - i * 0.04f)
+        }
+        // Duplicate overlapping anchor 0
+        put(5, 21f, 161f, 24f, 140f, 0.89f)
+
+        val selected = selectYoloCandidates(output)
+        assertEquals(MAX_PEOPLE, selected.size)
+        assertEquals(0.92f, selected.first().score, 0.001f)
+        assertEquals(0.64f, selected.last().score, 0.001f)
+    }
+
+    @Test
+    fun scalesPenguinGenerouslyForHumanCoverage() {
+        val payload = FloatArray(TrackingReadback.VALUE_COUNT)
+        payload[0] = 0.90f
+        payload[1] = 0.0f
+        payload[2] = 0.0f
+        payload[3] = -2.0f
+        payload[4] = 0.70f
+        payload[5] = 1.70f
+        payload[TrackingReadback.VALUE_COUNT - 2] = 1f
+        payload[TrackingReadback.VALUE_COUNT - 1] = 1f
+
+        val obs = TrackingReadback.decode(payload, ReplacementModel.PENGUIN).observations.single()
+        assertEquals(-2.08f, obs.position.z, 0.001f)
+        assertEquals(0.70f * 1.18f / 0.88f, obs.scale.x, 0.001f)
+        assertEquals(1.70f * 1.12f / 1.80f, obs.scale.y, 0.001f)
     }
 }
