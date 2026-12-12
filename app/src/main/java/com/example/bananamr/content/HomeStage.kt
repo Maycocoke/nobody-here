@@ -44,6 +44,7 @@ import kotlinx.coroutines.delay
 private class DemoRun(val media: DemoMedia)
 
 private const val DIAGNOSTIC_TAG = "BananaMRDiag"
+private const val SPATIAL_DATA_PERMISSION = "com.picovr.permission.SPATIAL_DATA"
 
 @Composable
 fun HomeStage() {
@@ -169,9 +170,16 @@ fun HomeStage() {
             message = "${media.label} · 检测失败"
         }
     }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        tracking = it
-        if (!it) message = "相机未授权，可继续预览模型"
+    fun hasPermission(permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    val trackingPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val cameraGranted = hasPermission(Manifest.permission.CAMERA)
+        val spatialGranted = hasPermission(SPATIAL_DATA_PERMISSION)
+        tracking = cameraGranted && spatialGranted
+        Log.i("BananaMR", "tracking_permissions camera=$cameraGranted spatial_data=$spatialGranted")
+        if (!cameraGranted) message = "请在应用权限中允许相机后重试"
+        else if (!spatialGranted) message = "请在应用权限中允许空间数据后重试"
     }
     LaunchedEffect(tracking) {
         if (tracking) {
@@ -183,7 +191,11 @@ fun HomeStage() {
                 Log.e("BananaMR", "SpatialML unavailable", error)
                 liveFrame = null
                 tracking = false
-                message = "跟随不可用，请确认使用 Space Pro 真机"
+                message = if (!hasPermission(SPATIAL_DATA_PERMISSION)) {
+                    "空间数据未授权，请授权后重试"
+                } else {
+                    "SpatialML 跟随失败 · 请查看诊断日志"
+                }
             }
         }
     }
@@ -209,12 +221,11 @@ fun HomeStage() {
                             tracking = false
                             liveFrame = null
                             message = "跟随已关闭"
-                        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                            PackageManager.PERMISSION_GRANTED
-                        ) {
-                            tracking = true
                         } else {
-                            permission.launch(Manifest.permission.CAMERA)
+                            val missing = listOf(Manifest.permission.CAMERA, SPATIAL_DATA_PERMISSION)
+                                .filterNot(::hasPermission)
+                            if (missing.isEmpty()) tracking = true
+                            else trackingPermissions.launch(missing.toTypedArray())
                         }
                     }) { Text(text = if (tracking) "关闭跟随" else "实验跟随（最多 3 人）") }
                     Button(onClick = {
