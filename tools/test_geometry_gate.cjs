@@ -209,4 +209,52 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     assert.ok(Math.abs(detected[27]) > 2.2, `expected back view yaw > 2.2 rad, got ${detected[27]}`);
 }
 
+// Test 6: Joint-aligned rig origin & scale (partial upper-body close-up + full-body shoulder/ankle alignment).
+{
+    const yolo = new Float32Array(56 * ANCHORS);
+    // Person 0: Partial upper-body close-up (hips & ankles out of frame; bbox height = 140 in 320px -> 224 in 512px)
+    // In 512px: eyeY = 60*1.6 = 96, shY = 125*1.6 = 200 -> headScale = 104 / 0.325 = 320
+    // shSpan = 120*1.6 = 192 -> shScale = 192 / 0.72 = 266.7 -> pxPerUnitY ~ 296 -> outH512 ~ 476 > 224!
+    putAnchor(yolo, 10, 160, 100, 180, 140, 0.93, {
+        0: [160, 74, 0.95],
+        1: [172, 60, 0.92],
+        2: [148, 60, 0.92],
+        5: [220, 125, 0.96],
+        6: [100, 125, 0.96],
+    });
+    // Person 1: Full-body pose (shoulders at y=80*1.6=128, ankles at y=290*1.6=464 -> pxPerUnitY = (464-128)/1.12 = 300)
+    putAnchor(yolo, 20, 260, 185, 80, 230, 0.91, {
+        0: [260, 42, 0.95],
+        1: [266, 36, 0.90],
+        2: [254, 36, 0.90],
+        5: [285, 80, 0.96],
+        6: [235, 80, 0.96],
+        11: [280, 195, 0.95],
+        12: [240, 195, 0.95],
+        15: [275, 290, 0.92],
+        16: [245, 290, 0.92],
+    });
+    const uv = new Float32Array(48);
+    const detected = new Float32Array(80);
+    vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
+
+    // Person 0: life-size height >> cropped bbox 224px, shoulder Y matches shMidY (200), body width covers full shoulder span
+    const p0Cy = detected[2], p0W = detected[3], p0H = detected[4];
+    const p0PxPerY = (p0H * 1.12) / 1.80;
+    const p0PxPerX = (p0W * 1.18) / 0.88;
+    const p0ShY = p0Cy - 0.44 * p0PxPerY;
+    assert.ok(p0H > 500, `expected close-up outH512 > 500, got ${p0H}`);
+    assert.ok(p0Cy > 240, `expected outCy512 below shoulders (200), got ${p0Cy}`);
+    assert.ok(Math.abs(p0ShY - 200) < 2.0, `expected penguin shoulder Y near 200, got ${p0ShY}`);
+    assert.ok(0.445 * p0PxPerX > 95, `expected penguin half-width to cover shoulders (> 95px), got ${0.445 * p0PxPerX}`);
+
+    // Person 1: shoulder Y matches 128 and rendered feet (y=+0.90) cover ankle Y (464)
+    const p1Cy = detected[12], p1H = detected[14];
+    const p1PxPerY = (p1H * 1.12) / 1.80;
+    const p1ShY = p1Cy - 0.44 * p1PxPerY;
+    const p1FeetY = p1Cy + 0.90 * p1PxPerY;
+    assert.ok(Math.abs(p1ShY - 128) < 2.0, `expected full-body shoulder Y near 128, got ${p1ShY}`);
+    assert.ok(p1FeetY > 464, `expected full-body feet Y (> 464) to cover ankle Y 464, got ${p1FeetY}`);
+}
+
 console.log("3-point YOLO-pose decode, pose angle extraction, NMS, edge clamping, metric projection, and median depth passed.");

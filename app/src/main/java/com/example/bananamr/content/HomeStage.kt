@@ -709,19 +709,19 @@ private suspend fun loadModelSlot(kind: ReplacementModel, parent: Entity): Model
         return ModelSlot(root, null)
     }
     val head = Entity.loadSuspend("asset://SpatialML/banana/penguin_head.glb").apply {
-        components.get<TransformComponent>()?.setPosition(Vector3(0f, 0.34f, 0f))
+        components.get<TransformComponent>()?.setPosition(Vector3(0f, 0.50f, 0f))
         root.addChild(this)
     }
     val leftFlipper = Entity.loadSuspend("asset://SpatialML/banana/penguin_flipper_left.glb").apply {
         components.get<TransformComponent>()?.apply {
-            setPosition(Vector3(0.36f, 0.28f, 0.02f))
+            setPosition(Vector3(0.34f, 0.44f, 0.02f))
             setQuaternion(quatFromAxisZ(0.25f))
         }
         root.addChild(this)
     }
     val rightFlipper = Entity.loadSuspend("asset://SpatialML/banana/penguin_flipper_right.glb").apply {
         components.get<TransformComponent>()?.apply {
-            setPosition(Vector3(-0.36f, 0.28f, 0.02f))
+            setPosition(Vector3(-0.34f, 0.44f, 0.02f))
             setQuaternion(quatFromAxisZ(-0.25f))
         }
         root.addChild(this)

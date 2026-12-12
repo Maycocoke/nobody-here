@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BananaMR · 3D 企鹅姿态离线工作台</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --border: #263147;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .title {
+      font-weight: 700;
+      font-size: 15px;
+      margin-right: 12px;
+      color: #fff;
+    }
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding-right: 10px;
+      border-right: 1px solid var(--border);
+    }
+    .group:last-child { border-right: none; }
+    button, label.btn {
+      background: #1d273b;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      user-select: none;
+    }
+    button:hover, label.btn:hover { background: #26334d; }
+    button.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    label.toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 6px;
+      background: #172030;
+      border: 1px solid var(--border);
+    }
+    label.toggle input { accent-color: var(--accent); cursor: pointer; }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 310px;
+      min-height: 0;
+    }
+    .stage-wrap {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding: 10px;
+      min-height: 0;
+      position: relative;
+    }
+    .stage-wrap.ar-mode {
+      grid-template-columns: 1fr;
+    }
+    .viewport {
+      position: relative;
+      background: #06090f;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .viewport .badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(10, 15, 25, 0.78);
+      border: 1px solid var(--border);
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      z-index: 5;
+      pointer-events: none;
+    }
+    #canvas2d {
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      display: block;
+    }
+    #viewport3d {
+      width: 100%;
+      height: 100%;
+    }
+    .stage-wrap.ar-mode #viewport3d {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 3;
+      border: none;
+      background: transparent;
+    }
+    aside {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card {
+      background: #0f1520;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 10px;
+      font-size: 13px;
+    }
+    .metric {
+      display: flex;
+      justify-content: space-between;
+      border-bottom: 1px dashed #1f293d;
+      padding-bottom: 3px;
+    }
+    .metric span:first-child { color: var(--muted); }
+    .metric span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+    table.kps {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    table.kps th, table.kps td {
+      padding: 3px 4px;
+      text-align: left;
+      border-bottom: 1px solid #1b2436;
+    }
+    table.kps th { color: var(--muted); font-weight: 500; }
+    .conf-ok { color: var(--ok); }
+    .conf-warn { color: var(--warn); }
+    .conf-bad { color: var(--bad); }
+    #statusBar { font-size: 12px; color: var(--muted); }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://esm.sh/three@0.170.0",
+        "three/addons/": "https://esm.sh/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <span class="title">BananaMR · 3D 企鹅姿态工作台</span>
+    <div class="group">
+      <button id="btnWebcam">启用 Mac 摄像头</button>
+      <label class="btn">加载本地视频/图片<input id="fileInput" type="file" accept="video/*,image/*" hidden /></label>
+      <button id="btnDemoPose" class="active">示例图 (pose)</button>
+      <button id="btnDemoWalk">示例视频 (walk)</button>
+    </div>
+    <div class="group">
+      <label class="toggle"><input type="checkbox" id="chkArOverlay" />AR 叠加模式</label>
+      <label class="toggle" title="AR 叠加不透明度">不透明度 <input type="range" id="rngArOpacity" min="25" max="100" value="85" style="width:70px;" /></label>
+      <label class="toggle" title="AR 缩放微调">缩放 <input type="range" id="rngArScale" min="70" max="130" value="100" style="width:70px;" /><span id="lblArScale">1.00x</span></label>
+      <label class="toggle"><input type="checkbox" id="chkSmooth" checked />启用 PeopleTracker 平滑</label>
+      <label class="toggle"><input type="checkbox" id="chkMirror" checked />镜像摄像头</label>
+    </div>
+    <div class="group">
+      <button id="btnPause">暂停</button>
+      <button id="btnResetCam">重置视角</button>
+    </div>
+    <span id="statusBar">初始化中…</span>
+  </header>
+
+  <main>
+    <div class="stage-wrap" id="stageWrap">
+      <div class="viewport" id="viewport2d">
+        <span class="badge">2D 检测 + 17 关键点 + 胸口立体采样点</span>
+        <canvas id="canvas2d" width="512" height="512"></canvas>
+      </div>
+      <div class="viewport" id="viewport3d">
+        <span class="badge">3D 企鹅实时姿态（左键拖拽旋转视野）</span>
+      </div>
+    </div>
+
+    <aside>
+      <div class="card">
+        <h3>推理与关节角度</h3>
+        <div class="metrics">
+          <div class="metric"><span>得分</span><span id="mScore">—</span></div>
+          <div class="metric"><span>推理</span><span id="mInfer">—</span></div>
+          <div class="metric"><span>帧率</span><span id="mFps">—</span></div>
+          <div class="metric"><span>朝向 Yaw</span><span id="mYaw">—</span></div>
+          <div class="metric"><span>躯干 Roll</span><span id="mTorso">—</span></div>
+          <div class="metric"><span>歪头 Head</span><span id="mHead">—</span></div>
+          <div class="metric"><span>左臂 Angle</span><span id="mLeftArm">—</span></div>
+          <div class="metric"><span>右臂 Angle</span><span id="mRightArm">—</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>关键点置信度（Top-1 锚点）</h3>
+        <table class="kps">
+          <thead><tr><th>关键点</th><th>坐标 (512px)</th><th>Conf</th></tr></thead>
+          <tbody id="kpBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card" style="font-size:12px; color:var(--muted); line-height:1.5;">
+        直接执行项目真实资产：<br/>
+        • <code>person_yolov8n_pose_320.tflite</code><br/>
+        • <code>inference.json</code> 原生 JS 算子<br/>
+        • 4 段式企鹅 <code>.glb</code> 与 <code>HomeStage.kt</code> 同构驱动
+      </div>
+    </aside>
+  </main>
+
+  <video id="hiddenVideo" playsinline muted style="display:none;"></video>
+  <img id="hiddenImg" style="display:none;" alt="" />
+  <canvas id="inferCanvas" width="320" height="320" style="display:none;"></canvas>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    const ANCHORS = 2100;
+    const KP_NAMES = [
+      [0, "nose 鼻"], [1, "lEye 左眼"], [2, "rEye 右眼"],
+      [3, "lEar 左耳"], [4, "rEar 右耳"],
+      [5, "lSh 左肩"], [6, "rSh 右肩"],
+      [7, "lEl 左肘"], [8, "rEl 右肘"],
+      [9, "lWr 左腕"], [10, "rWr 右腕"],
+      [11, "lHip 左髋"], [12, "rHip 右髋"],
+    ];
+    const SKELETON_EDGES = [
+      [0, 1], [0, 2], [1, 3], [2, 4],
+      [5, 6], [5, 7], [7, 9], [6, 8], [8, 10],
+      [5, 11], [6, 12], [11, 12],
+      [11, 13], [13, 15], [12, 14], [14, 16],
+    ];
+
+    const statusBar = document.getElementById("statusBar");
+    const stageWrap = document.getElementById("stageWrap");
+    const viewport2d = document.getElementById("viewport2d");
+    const viewport3d = document.getElementById("viewport3d");
+    const canvas2d = document.getElementById("canvas2d");
+    const ctx2d = canvas2d.getContext("2d");
+    const inferCanvas = document.getElementById("inferCanvas");
+    const inferCtx = inferCanvas.getContext("2d");
+    const hiddenVideo = document.getElementById("hiddenVideo");
+    const hiddenImg = document.getElementById("hiddenImg");
+
+    const chkArOverlay = document.getElementById("chkArOverlay");
+    const rngArOpacity = document.getElementById("rngArOpacity");
+    const rngArScale = document.getElementById("rngArScale");
+    const lblArScale = document.getElementById("lblArScale");
+    const chkSmooth = document.getElementById("chkSmooth");
+    const chkMirror = document.getElementById("chkMirror");
+    const btnPause = document.getElementById("btnPause");
+
+    let runOp1 = null;
+    let sourceMode = "image"; // "image" | "video" | "webcam"
+    let mediaStream = null;
+    let paused = false;
+    let inferBusy = false;
+    let lastObs = null;
+    let lastInferMs = 0;
+    let fpsCounter = { frames: 0, lastAt: performance.now(), value: 0 };
+
+    const smoothed = {
+      initialized: false,
+      cx: 256, cy: 256, w: 180, h: 360,
+      torsoRoll: 0, headRoll: 0, facingYawOffset: 0,
+      leftArmAngle: 0.25, rightArmAngle: 0.25,
+    };
+
+    // --- Compile exact Operator 1 from inference.json ---
+    async function loadPipelineOp() {
+      const res = await fetch("/assets/pipeline/inference.json");
+      const graph = await res.json();
+      const op1 = graph.operators.find(
+        (op) => op.type.includes("JAVASCRIPT") && op.outputs?.some((o) => o.name === "detected")
+      );
+      if (!op1) throw new Error("Missing Operator 1 in inference.json");
+      runOp1 = new Function("yolo", "uv", "detected", op1.attrs[0]);
+    }
+
+    // --- Three.js articulated penguin setup ---
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 30);
+    camera.position.set(0, 0.25, 3.2);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    viewport3d.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0, 0);
+    controls.enableDamping = true;
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 1.1);
+    scene.add(ambientLight);
+    const grid = new THREE.GridHelper(4, 12, 0x334155, 0x1e293b);
+    grid.position.y = -0.92;
+    scene.add(grid);
+
+    const rigPivot = new THREE.Group();
+    scene.add(rigPivot);
+
+    const rig = { root: null, head: null, leftFlipper: null, rightFlipper: null };
+    async function loadPenguinRig() {
+      const loader = new GLTFLoader();
+      const load = (url) => new Promise((resolve, reject) => loader.load(url, (g) => resolve(g.scene), undefined, reject));
+      const [body, head, leftFlipper, rightFlipper] = await Promise.all([
+        load("/assets/penguin_body.glb"),
+        load("/assets/penguin_head.glb"),
+        load("/assets/penguin_flipper_left.glb"),
+        load("/assets/penguin_flipper_right.glb"),
+      ]);
+      head.position.set(0, 0.50, 0);
+      leftFlipper.position.set(0.34, 0.44, 0.02);
+      leftFlipper.rotation.z = 0.25;
+      rightFlipper.position.set(-0.34, 0.44, 0.02);
+      rightFlipper.rotation.z = -0.25;
+      body.add(head, leftFlipper, rightFlipper);
+      rigPivot.add(body);
+      rig.root = body;
+      rig.head = head;
+      rig.leftFlipper = leftFlipper;
+      rig.rightFlipper = rightFlipper;
+    }
+
+    function resize3d() {
+      const w = viewport3d.clientWidth || 512;
+      const h = viewport3d.clientHeight || 512;
+      renderer.setSize(w, h, false);
+      renderer.domElement.style.width = "100%";
+      renderer.domElement.style.height = "100%";
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener("resize", resize3d);
+
+    function applyOverlayOpacity() {
+      renderer.domElement.style.opacity = chkArOverlay.checked ? (Number(rngArOpacity.value) / 100).toFixed(2) : "1";
+    }
+    rngArOpacity.addEventListener("input", applyOverlayOpacity);
+    rngArScale.addEventListener("input", () => {
+      lblArScale.textContent = `${(Number(rngArScale.value) / 100).toFixed(2)}x`;
+    });
+
+    chkArOverlay.addEventListener("change", () => {
+      const ar = chkArOverlay.checked;
+      stageWrap.classList.toggle("ar-mode", ar);
+      if (ar) {
+        viewport2d.appendChild(viewport3d);
+        grid.visible = false;
+        controls.enabled = false;
+        camera.fov = 12;
+        camera.position.set(0, 0, 11.5);
+        camera.lookAt(0, 0, 0);
+        camera.updateProjectionMatrix();
+      } else {
+        stageWrap.appendChild(viewport3d);
+        grid.visible = true;
+        controls.enabled = true;
+        camera.fov = 42;
+        camera.position.set(0, 0.25, 3.2);
+        camera.updateProjectionMatrix();
+        rigPivot.position.set(0, 0, 0);
+        rigPivot.scale.set(1, 1, 1);
+      }
+      applyOverlayOpacity();
+      resize3d();
+    });
+
+    document.getElementById("btnResetCam").addEventListener("click", () => {
+      if (chkArOverlay.checked) {
+        camera.fov = 12;
+        camera.position.set(0, 0, 11.5);
+        camera.lookAt(0, 0, 0);
+        camera.updateProjectionMatrix();
+      } else {
+        camera.fov = 42;
+        camera.position.set(0, 0.25, 3.2);
+        controls.target.set(0, 0, 0);
+        camera.updateProjectionMatrix();
+        controls.update();
+      }
+    });
+
+    btnPause.addEventListener("click", () => {
+      paused = !paused;
+      btnPause.textContent = paused ? "继续" : "暂停";
+      if (sourceMode === "video" || sourceMode === "webcam") {
+        if (paused) hiddenVideo.pause();
+        else hiddenVideo.play();
+      }
+    });
+
+    // --- Pipeline visualization & pose sync ---
+    function extractTopAnchorKps(yolo, detectedScore, detectedCx512, detectedCy512) {
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (let i = 0; i < ANCHORS; i++) {
+        const s = yolo[8400 + i];
+        if (s < 0.35 || !Number.isFinite(s)) continue;
+        if (Math.abs(s - detectedScore) > 1e-4) continue;
+        const cx512 = (yolo[i] / 320.0) * 512.0;
+        const cy512 = (yolo[2100 + i] / 320.0) * 512.0;
+        const d = Math.hypot(cx512 - detectedCx512, cy512 - detectedCy512);
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      }
+      if (bestIdx < 0) return null;
+      const scale = 512.0 / 320.0;
+      const kps = [];
+      for (let k = 0; k < 17; k++) {
+        const ch = 5 + k * 3;
+        kps.push({
+          x: yolo[ch * ANCHORS + bestIdx] * scale,
+          y: yolo[(ch + 1) * ANCHORS + bestIdx] * scale,
+          c: yolo[(ch + 2) * ANCHORS + bestIdx],
+        });
+      }
+      return kps;
+    }
+
+    function updateSmoothed(obs) {
+      if (!obs) return null;
+      if (!chkSmooth.checked || !smoothed.initialized) {
+        Object.assign(smoothed, obs, { initialized: true });
+        return smoothed;
+      }
+      const lerp = (a, b, t) => a + (b - a) * t;
+      smoothed.cx = lerp(smoothed.cx, obs.cx, 0.45);
+      smoothed.cy = lerp(smoothed.cy, obs.cy, 0.45);
+      smoothed.w = lerp(smoothed.w, obs.w, 0.40);
+      smoothed.h = lerp(smoothed.h, obs.h, 0.40);
+      smoothed.torsoRoll = lerp(smoothed.torsoRoll, obs.torsoRoll, 0.45);
+      smoothed.headRoll = lerp(smoothed.headRoll, obs.headRoll, 0.45);
+      const yawDiff = Math.atan2(
+        Math.sin(obs.facingYawOffset - smoothed.facingYawOffset),
+        Math.cos(obs.facingYawOffset - smoothed.facingYawOffset)
+      );
+      const rawYaw = smoothed.facingYawOffset + yawDiff * 0.48;
+      smoothed.facingYawOffset = Math.atan2(Math.sin(rawYaw), Math.cos(rawYaw));
+      smoothed.leftArmAngle = lerp(smoothed.leftArmAngle, obs.leftArmAngle, 0.62);
+      smoothed.rightArmAngle = lerp(smoothed.rightArmAngle, obs.rightArmAngle, 0.62);
+      return smoothed;
+    }
+
+    const Y_AXIS = new THREE.Vector3(0, 1, 0);
+    const Z_AXIS = new THREE.Vector3(0, 0, 1);
+    const qTorso = new THREE.Quaternion();
+    const qYaw = new THREE.Quaternion();
+
+    function applyRigPose(pose) {
+      if (!rig.root || !pose) return;
+      // Match HomeStage.kt: qZ(torsoRoll) * qY(facingYawOffset)
+      qTorso.setFromAxisAngle(Z_AXIS, pose.torsoRoll);
+      qYaw.setFromAxisAngle(Y_AXIS, pose.facingYawOffset);
+      rig.root.quaternion.copy(qTorso).multiply(qYaw);
+
+      const frontFactor = Math.cos(pose.facingYawOffset);
+      const relHead = Math.max(-0.45, Math.min(0.45, pose.headRoll - pose.torsoRoll)) * frontFactor;
+      rig.head.quaternion.setFromAxisAngle(Z_AXIS, relHead);
+      rig.leftFlipper.quaternion.setFromAxisAngle(Z_AXIS, pose.leftArmAngle);
+      rig.rightFlipper.quaternion.setFromAxisAngle(Z_AXIS, -pose.rightArmAngle);
+
+      if (chkArOverlay.checked) {
+        const rect = canvas2d.getBoundingClientRect();
+        const vp = viewport3d.getBoundingClientRect();
+        const dist = camera.position.z;
+        const visH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * dist;
+        const visW = visH * camera.aspect;
+        const u = pose.cx / 512.0;
+        const v = pose.cy / 512.0;
+        const pxX = rect.left - vp.left + u * rect.width;
+        const pxY = rect.top - vp.top + v * rect.height;
+        const wx = ((pxX / vp.width) - 0.5) * visW;
+        const wy = (0.5 - (pxY / vp.height)) * visH;
+        const targetWorldW = (pose.w / 512.0) * (rect.width / vp.width) * visW;
+        const targetWorldH = (pose.h / 512.0) * (rect.height / vp.height) * visH;
+        const arScale = Number(rngArScale.value) / 100;
+        const baseSx = (targetWorldW * 1.18) / 0.88;
+        const baseSy = (targetWorldH * 1.12) / 1.80;
+        const sx = baseSx * arScale;
+        const sy = baseSy * arScale;
+        const wxAdj = wx - Math.sin(pose.torsoRoll) * 0.44 * (baseSy - sy);
+        const wyAdj = wy + Math.cos(pose.torsoRoll) * 0.44 * (baseSy - sy);
+        rigPivot.position.set(wxAdj, wyAdj, 0);
+        rigPivot.scale.set(sx, sy, sx);
+        rigPivot.visible = true;
+      } else {
+        rigPivot.position.set(0, 0, 0);
+        rigPivot.scale.set(1, 1, 1);
+        rigPivot.visible = true;
+      }
+    }
+
+    function confClass(c) {
+      return c >= 0.35 ? "conf-ok" : (c >= 0.20 ? "conf-warn" : "conf-bad");
+    }
+    function confColor(c) {
+      return c >= 0.35 ? "#22c55e" : (c >= 0.20 ? "#f59e0b" : "#ef4444");
+    }
+
+    function drawSquareCrop(ctx, src, targetSize, mirror) {
+      const sw = src.videoWidth || src.naturalWidth || targetSize;
+      const sh = src.videoHeight || src.naturalHeight || targetSize;
+      const side = Math.min(sw, sh);
+      const sx = (sw - side) * 0.5;
+      const sy = (sh - side) * 0.5;
+      ctx.save();
+      ctx.clearRect(0, 0, targetSize, targetSize);
+      if (mirror) {
+        ctx.translate(targetSize, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(src, sx, sy, side, side, 0, 0, targetSize, targetSize);
+      ctx.restore();
+    }
+
+    function drawFrame2d(sourceEl, mirror, obs, kps, uv) {
+      drawSquareCrop(ctx2d, sourceEl, 512, mirror);
+
+      if (obs && obs.score > 0) {
+        const x = obs.cx - obs.w * 0.5;
+        const y = obs.cy - obs.h * 0.5;
+        const cropped = x < 0 || y < 0 || x + obs.w > 512 || y + obs.h > 512;
+        ctx2d.strokeStyle = "#38bdf8";
+        ctx2d.lineWidth = 2;
+        if (cropped) ctx2d.setLineDash([6, 4]);
+        ctx2d.strokeRect(x, y, obs.w, obs.h);
+        ctx2d.setLineDash([]);
+        ctx2d.fillStyle = "rgba(56, 189, 248, 0.9)";
+        ctx2d.font = "bold 13px monospace";
+        ctx2d.fillText(`person ${(obs.score * 100).toFixed(0)}%`, Math.max(4, x + 4), Math.max(14, y - 4));
+      }
+
+      if (kps) {
+        ctx2d.lineWidth = 2;
+        for (const [a, b] of SKELETON_EDGES) {
+          const ka = kps[a], kb = kps[b];
+          if (ka.c < 0.20 || kb.c < 0.20) continue;
+          ctx2d.strokeStyle = (ka.c >= 0.35 && kb.c >= 0.35) ? "#22c55e" : "#f59e0b";
+          ctx2d.beginPath();
+          ctx2d.moveTo(ka.x, ka.y);
+          ctx2d.lineTo(kb.x, kb.y);
+          ctx2d.stroke();
+        }
+        for (const kp of kps) {
+          ctx2d.fillStyle = confColor(kp.c);
+          ctx2d.beginPath();
+          ctx2d.arc(kp.x, kp.y, 4, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+      }
+
+      if (uv) {
+        ctx2d.fillStyle = "#ec4899";
+        for (let p = 0; p < 3; p++) {
+          const ux = uv[p * 2], uy = uv[p * 2 + 1];
+          if (ux > 0 && uy > 0) {
+            ctx2d.beginPath();
+            ctx2d.arc(ux, uy, 4.5, 0, Math.PI * 2);
+            ctx2d.fill();
+          }
+        }
+      }
+    }
+
+    function updateTelemetry(obs, kps) {
+      const deg = (r) => `${(r * 180 / Math.PI).toFixed(0)}°`;
+      document.getElementById("mScore").textContent = obs ? obs.score.toFixed(2) : "—";
+      document.getElementById("mInfer").textContent = lastInferMs ? `${lastInferMs.toFixed(1)} ms` : "—";
+      document.getElementById("mFps").textContent = `${fpsCounter.value.toFixed(1)}`;
+      document.getElementById("mYaw").textContent = obs ? deg(obs.facingYawOffset) : "—";
+      document.getElementById("mTorso").textContent = obs ? deg(obs.torsoRoll) : "—";
+      document.getElementById("mHead").textContent = obs ? deg(obs.headRoll) : "—";
+      document.getElementById("mLeftArm").textContent = obs ? deg(obs.leftArmAngle) : "—";
+      document.getElementById("mRightArm").textContent = obs ? deg(obs.rightArmAngle) : "—";
+
+      const tbody = document.getElementById("kpBody");
+      if (!kps) {
+        tbody.innerHTML = '<tr><td colspan="3" style="color:var(--muted);">未检测到人体</td></tr>';
+        return;
+      }
+      tbody.innerHTML = KP_NAMES.map(([idx, label]) => {
+        const k = kps[idx];
+        return `<tr><td>${label}</td><td>${k.x.toFixed(0)}, ${k.y.toFixed(0)}</td><td class="${confClass(k.c)}">${k.c.toFixed(2)}</td></tr>`;
+      }).join("");
+    }
+
+    function currentSourceEl() {
+      if (sourceMode === "image") return hiddenImg.complete && hiddenImg.naturalWidth > 0 ? hiddenImg : null;
+      return hiddenVideo.readyState >= 2 ? hiddenVideo : null;
+    }
+
+    async function runInferenceStep() {
+      if (inferBusy || paused || !runOp1) return;
+      const src = currentSourceEl();
+      if (!src) return;
+      inferBusy = true;
+      try {
+        const mirror = sourceMode === "webcam" && chkMirror.checked;
+        drawSquareCrop(inferCtx, src, 320, mirror);
+
+        const blob = await new Promise((resolve) => inferCanvas.toBlob(resolve, "image/jpeg", 0.85));
+        const res = await fetch("/api/infer", { method: "POST", body: blob });
+        if (!res.ok) throw new Error(await res.text());
+        lastInferMs = parseFloat(res.headers.get("X-Infer-Ms") || "0");
+        const buf = await res.arrayBuffer();
+        const yolo = new Float32Array(buf);
+        const uv = new Float32Array(48);
+        const detected = new Float32Array(80);
+        runOp1(yolo, uv, detected);
+
+        const score = detected[0];
+        let kps = null;
+        let obs = null;
+        if (score >= 0.35) {
+          obs = {
+            score,
+            cx: detected[1], cy: detected[2], w: detected[3], h: detected[4],
+            torsoRoll: detected[5], headRoll: detected[6], facingYawOffset: detected[7],
+            leftArmAngle: detected[8], rightArmAngle: detected[9],
+          };
+          kps = extractTopAnchorKps(yolo, score, obs.cx, obs.cy);
+        }
+        const activePose = updateSmoothed(obs);
+        lastObs = activePose ? { ...activePose, score: obs ? obs.score : 0 } : null;
+        drawFrame2d(src, mirror, obs, kps, uv);
+        updateTelemetry(lastObs, kps);
+
+        fpsCounter.frames++;
+        const now = performance.now();
+        if (now - fpsCounter.lastAt >= 500) {
+          fpsCounter.value = (fpsCounter.frames * 1000) / (now - fpsCounter.lastAt);
+          fpsCounter.frames = 0;
+          fpsCounter.lastAt = now;
+        }
+        statusBar.textContent = obs ? `实时追踪中 (${lastInferMs.toFixed(0)} ms)` : "未检出人体";
+      } catch (err) {
+        statusBar.textContent = `错误: ${err.message}`;
+      } finally {
+        inferBusy = false;
+      }
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (lastObs) applyRigPose(lastObs);
+      if (controls.enabled) controls.update();
+      renderer.render(scene, camera);
+      if (!paused && !inferBusy) runInferenceStep();
+    }
+
+    // --- Source switchers ---
+    function stopMedia() {
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
+      hiddenVideo.pause();
+      hiddenVideo.srcObject = null;
+      smoothed.initialized = false;
+    }
+
+    function setActiveBtn(id) {
+      ["btnWebcam", "btnDemoPose", "btnDemoWalk"].forEach((bid) => {
+        document.getElementById(bid).classList.toggle("active", bid === id);
+      });
+    }
+
+    document.getElementById("btnWebcam").addEventListener("click", async () => {
+      stopMedia();
+      setActiveBtn("btnWebcam");
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+        hiddenVideo.srcObject = mediaStream;
+        await hiddenVideo.play();
+        sourceMode = "webcam";
+        statusBar.textContent = "Mac 摄像头已启动";
+      } catch (err) {
+        statusBar.textContent = `摄像头打开失败: ${err.message}`;
+      }
+    });
+
+    document.getElementById("btnDemoPose").addEventListener("click", () => {
+      stopMedia();
+      setActiveBtn("btnDemoPose");
+      sourceMode = "image";
+      hiddenImg.src = "/demo/bananamr-pose.jpg?" + Date.now();
+    });
+
+    document.getElementById("btnDemoWalk").addEventListener("click", async () => {
+      stopMedia();
+      setActiveBtn("btnDemoWalk");
+      sourceMode = "video";
+      hiddenVideo.loop = true;
+      hiddenVideo.src = "/demo/bananamr-walk.mp4";
+      await hiddenVideo.play();
+    });
+
+    document.getElementById("fileInput").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      stopMedia();
+      setActiveBtn("");
+      const url = URL.createObjectURL(file);
+      if (file.type.startsWith("image/")) {
+        sourceMode = "image";
+        hiddenImg.src = url;
+      } else {
+        sourceMode = "video";
+        hiddenVideo.loop = true;
+        hiddenVideo.src = url;
+        await hiddenVideo.play();
+      }
+    });
+
+    // --- Boot ---
+    try {
+      await Promise.all([loadPipelineOp(), loadPenguinRig()]);
+      resize3d();
+      hiddenImg.src = "/demo/bananamr-pose.jpg";
+      statusBar.textContent = "就绪（示例图）";
+      animate();
+    } catch (err) {
+      statusBar.textContent = `初始化失败: ${err.message}`;
+    }
+  </script>
+</body>
+</html>

@@ -1,12 +1,12 @@
 """Build a 4-part articulated, outward-CCW cartoon penguin rig (body, head, left/right flippers).
 
 Local part origins (unscaled rig coordinates, Y-up, +Z facing viewer):
-- penguin_body.glb: origin (0, 0, 0) at torso center; height y in [-0.90, +0.41]
-- penguin_head.glb: origin (0, 0, 0) at neck pivot (attach at (0, +0.34, 0) on body)
+- penguin_body.glb: origin (0, 0, 0) at torso center; height y in [-0.90, +0.56]
+- penguin_head.glb: origin (0, 0, 0) at neck pivot (attach at (0, +0.50, 0) on body)
 - penguin_flipper_left.glb: origin (0, 0, 0) at penguin's anatomical left shoulder (+X side),
-  attach at (+0.36, +0.28, +0.02), extending -0.66m along -Y.
+  attach at (+0.34, +0.44, +0.02), extending -0.56m along -Y.
 - penguin_flipper_right.glb: origin (0, 0, 0) at penguin's anatomical right shoulder (-X side),
-  attach at (-0.36, +0.28, +0.02), extending -0.66m along -Y.
+  attach at (-0.34, +0.44, +0.02), extending -0.56m along -Y.
 """
 
 import json
@@ -19,9 +19,9 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 ASSET_DIR = ROOT / "app/src/main/assets/SpatialML/banana"
 LEGACY_OUTPUT = ASSET_DIR / "penguin.glb"
-NECK_PIVOT = (0.0, 0.34, 0.0)
-LEFT_SHOULDER_PIVOT = (0.36, 0.28, 0.02)   # Anatomical left (+X when facing +Z)
-RIGHT_SHOULDER_PIVOT = (-0.36, 0.28, 0.02)  # Anatomical right (-X when facing +Z)
+NECK_PIVOT = (0.0, 0.50, 0.0)
+LEFT_SHOULDER_PIVOT = (0.34, 0.44, 0.02)   # Anatomical left (+X when facing +Z)
+RIGHT_SHOULDER_PIVOT = (-0.34, 0.44, 0.02)  # Anatomical right (-X when facing +Z)
 
 
 def clamp(v, lo, hi):
@@ -74,20 +74,20 @@ def ensure_outward_ccw(vertices, normals, indices, start_index):
 
 
 def body_radii(t):
-    """Smooth chubby pear/egg silhouette (y in [-0.82, +0.90]) with slight neck tuck."""
+    """Smooth chubby pear/egg silhouette (y in [-0.82, +0.90]) with human-proportioned neck waist at t=0.77."""
     profile = (
         (0.00, 0.000, 0.000),
         (0.02, 0.210, 0.175),
         (0.08, 0.345, 0.285),
         (0.18, 0.425, 0.345),
         (0.32, 0.445, 0.365),
-        (0.46, 0.425, 0.350),
-        (0.60, 0.370, 0.310),
-        (0.68, 0.340, 0.295),  # gentle neck waist for scarf
-        (0.76, 0.352, 0.310),  # plump cheeks
-        (0.86, 0.328, 0.295),
-        (0.94, 0.235, 0.215),
-        (0.985, 0.115, 0.105),
+        (0.48, 0.420, 0.345),
+        (0.65, 0.365, 0.305),
+        (0.77, 0.305, 0.275),  # neck waist at y=+0.504
+        (0.83, 0.315, 0.285),  # plump cheeks
+        (0.90, 0.285, 0.260),
+        (0.96, 0.200, 0.185),
+        (0.99, 0.095, 0.090),
         (1.00, 0.000, 0.000),
     )
     for (t0, rx0, rz0), (t1, rx1, rz1) in zip(profile, profile[1:]):
@@ -295,20 +295,20 @@ def atlas_texture(size=1024):
                 ao = 0.78 + 0.22 * smoothstep(0.0, 0.18, t)
                 light = ao * (0.64 + 0.30 * key + 0.10 * fill + 0.14 * rim)
 
-                belly_width = 1.20 * math.sin(math.pi * clamp((t - 0.04) / 0.68, 0.0, 1.0)) ** 0.52
+                belly_width = 1.20 * math.sin(math.pi * clamp((t - 0.04) / 0.73, 0.0, 1.0)) ** 0.52
                 belly_mask = 1.0 - smoothstep(belly_width - 0.06, belly_width + 0.03, abs(theta))
-                belly_mask *= smoothstep(0.04, 0.09, t) * (1.0 - smoothstep(0.67, 0.72, t))
+                belly_mask *= smoothstep(0.04, 0.09, t) * (1.0 - smoothstep(0.72, 0.77, t))
 
-                lobe_l = math.hypot((theta + 0.34) / 0.52, (t - 0.785) / 0.11)
-                lobe_r = math.hypot((theta - 0.34) / 0.52, (t - 0.785) / 0.11)
+                lobe_l = math.hypot((theta + 0.34) / 0.52, (t - 0.855) / 0.085)
+                lobe_r = math.hypot((theta - 0.34) / 0.52, (t - 0.855) / 0.085)
                 face_mask = 1.0 - smoothstep(0.87, 0.99, min(lobe_l, lobe_r))
-                bridge = math.hypot(theta / 0.40, (t - 0.725) / 0.09)
+                bridge = math.hypot(theta / 0.40, (t - 0.815) / 0.070)
                 face_mask = max(face_mask, 1.0 - smoothstep(0.86, 0.99, bridge))
                 white_mask = max(belly_mask, face_mask)
 
                 cheek_d = min(
-                    math.hypot((theta + 0.59) / 0.17, (t - 0.73) / 0.044),
-                    math.hypot((theta - 0.59) / 0.17, (t - 0.73) / 0.044),
+                    math.hypot((theta + 0.59) / 0.17, (t - 0.815) / 0.036),
+                    math.hypot((theta - 0.59) / 0.17, (t - 0.815) / 0.036),
                 )
                 blush = (1.0 - smoothstep(0.28, 1.0, cheek_d)) * 0.62
 
@@ -448,9 +448,9 @@ def verify_and_write_glb(output_path: Path, node_name: str, vertices, normals, u
 def build_body(texture_png: bytes):
     vertices, normals, uvs, indices = [], [], [], []
 
-    # Torso from bottom t=0.00 (-0.82) up to neck waist t=0.70 (+0.384), capped smoothly inside scarf
-    torso_ts = [i / 40.0 * 0.70 for i in range(41)]
-    add_lathe_section(vertices, normals, uvs, indices, torso_ts, cap_top=(0.70, 0.39), segs=64)
+    # Torso from bottom t=0.00 (-0.82) up to neck waist t=0.78 (+0.522), capped smoothly inside scarf
+    torso_ts = [i / 40.0 * 0.78 for i in range(41)]
+    add_lathe_section(vertices, normals, uvs, indices, torso_ts, cap_top=(0.78, 0.53), segs=64)
 
     # Tail on -Z
     add_ellipsoid(
@@ -464,15 +464,15 @@ def build_body(texture_png: bytes):
     # Cozy coral-red neck scarf + draped front scarf end
     add_torus(
         vertices, normals, uvs, indices,
-        center=(0.0, 0.34, 0.01),
-        major_rx=0.345, major_rz=0.305, minor_r=0.068,
+        center=(0.0, 0.50, 0.01),
+        major_rx=0.315, major_rz=0.285, minor_r=0.060,
         u_rect=(0.76, 0.99), v_rect=(0.02, 0.48),
         rings=22, segs=48,
     )
     add_ellipsoid(
         vertices, normals, uvs, indices,
-        center=(0.16, 0.17, 0.37),
-        radii=(0.085, 0.19, 0.042),
+        center=(0.15, 0.34, 0.34),
+        radii=(0.080, 0.175, 0.040),
         u_rect=(0.76, 0.99), v_rect=(0.02, 0.48),
         rings=16, segs=24, rot_z=0.14, rot_x=-0.12,
     )
@@ -494,32 +494,32 @@ def build_body(texture_png: bytes):
 def build_head(texture_png: bytes):
     vertices, normals, uvs, indices = [], [], [], []
 
-    # Head from neck socket t=0.65 (y=0.298, inside scarf) up to crown t=1.00 (y=0.90), capped underneath
-    head_ts = [0.65 + (i / 24.0) * 0.35 for i in range(25)]
-    add_lathe_section(vertices, normals, uvs, indices, head_ts, cap_bottom=(0.65, 0.28), segs=64)
+    # Head from neck socket t=0.74 (y=0.453, inside scarf) up to crown t=1.00 (y=0.90), capped underneath
+    head_ts = [0.74 + (i / 24.0) * 0.26 for i in range(25)]
+    add_lathe_section(vertices, normals, uvs, indices, head_ts, cap_bottom=(0.74, 0.44), segs=64)
 
     # Two-part smiling cartoon orange beak on +Z
     add_beak(
         vertices, normals, uvs, indices,
-        center=(0.0, 0.495, 0.275),
-        radii=(0.092, 0.048, 0.185),
+        center=(0.0, 0.615, 0.245),
+        radii=(0.086, 0.044, 0.165),
         u_rect=(0.52, 0.73), v_rect=(0.52, 0.98),
-        droop=-0.020,
+        droop=-0.018,
     )
     add_beak(
         vertices, normals, uvs, indices,
-        center=(0.0, 0.455, 0.270),
-        radii=(0.072, 0.032, 0.145),
+        center=(0.0, 0.580, 0.240),
+        radii=(0.068, 0.030, 0.132),
         u_rect=(0.52, 0.73), v_rect=(0.52, 0.98),
         droop=-0.008,
     )
 
     # Glossy cartoon eyes on +Z face mask
-    for eye_x in (-0.130, 0.130):
+    for eye_x in (-0.115, 0.115):
         add_ellipsoid(
             vertices, normals, uvs, indices,
-            center=(eye_x, 0.605, 0.285),
-            radii=(0.050, 0.058, 0.038),
+            center=(eye_x, 0.70, 0.255),
+            radii=(0.045, 0.052, 0.035),
             u_rect=(0.76, 0.99), v_rect=(0.52, 0.98),
             rings=16, segs=22,
         )
@@ -528,14 +528,14 @@ def build_head(texture_png: bytes):
     add_ellipsoid(
         vertices, normals, uvs, indices,
         center=(-0.03, 0.91, -0.01),
-        radii=(0.032, 0.065, 0.035),
+        radii=(0.030, 0.060, 0.032),
         u_rect=(0.52, 0.73), v_rect=(0.02, 0.48),
         rings=10, segs=16, rot_z=0.30,
     )
     add_ellipsoid(
         vertices, normals, uvs, indices,
         center=(0.03, 0.90, 0.02),
-        radii=(0.028, 0.055, 0.032),
+        radii=(0.026, 0.052, 0.030),
         u_rect=(0.52, 0.73), v_rect=(0.02, 0.48),
         rings=10, segs=16, rot_z=-0.35,
     )
@@ -547,14 +547,12 @@ def build_head(texture_png: bytes):
 
 
 def build_flipper(filename: str, node_name: str, sign_x: float, texture_png: bytes):
-    """Build a flipper pivoted at shoulder origin (0,0,0), extending -0.66m along -Y."""
+    """Build a flipper pivoted at shoulder origin (0,0,0), extending -0.56m along -Y."""
     vertices, normals, uvs, indices = [], [], [], []
-    # Origin at shoulder joint (0,0,0); rounded shoulder cap extends slightly above y=+0.05
-    # and flipper tip reaches y=-0.66 so shoulder-to-elbow+wrist rotations never detach from torso.
     add_ellipsoid(
         vertices, normals, uvs, indices,
-        center=(sign_x * 0.04, -0.29, 0.0),
-        radii=(0.105, 0.365, 0.16),
+        center=(sign_x * 0.03, -0.25, 0.0),
+        radii=(0.10, 0.31, 0.145),
         u_rect=(0.52, 0.73), v_rect=(0.02, 0.48),
         rings=24, segs=28, rot_z=0.0, rot_x=0.06, taper_top=1.18, bend_x=sign_x * 0.03,
     )
