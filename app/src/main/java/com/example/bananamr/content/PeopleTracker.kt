@@ -93,7 +93,12 @@ internal class PeopleTracker {
                 // Suppress jitter when stationary while reacting promptly to real motion.
                 val alpha = ((disp - 0.06f) / 0.22f).coerceIn(0f, 1f) * 0.60f + 0.25f
                 track.display = track.display * (1f - alpha) + next * alpha
-                track.displayScale = track.displayScale * 0.65f + obs.scale * 0.35f
+                val limitedScale = Vector3(
+                    obs.scale.x.coerceIn(track.displayScale.x * 0.82f, track.displayScale.x * 1.22f),
+                    obs.scale.y.coerceIn(track.displayScale.y * 0.82f, track.displayScale.y * 1.22f),
+                    obs.scale.z.coerceIn(track.displayScale.z * 0.82f, track.displayScale.z * 1.22f),
+                )
+                track.displayScale = track.displayScale * 0.78f + limitedScale * 0.22f
                 track.displayPose = smoothPose(track.displayPose, obs.pose)
             }
             track.displayRotation = obs.rotation
@@ -138,6 +143,12 @@ internal class PeopleTracker {
             facingYawOffset = atan2(sin(rawYaw), cos(rawYaw)),
             leftArmAngle = cur.leftArmAngle + (target.leftArmAngle - cur.leftArmAngle) * 0.62f,
             rightArmAngle = cur.rightArmAngle + (target.rightArmAngle - cur.rightArmAngle) * 0.62f,
+            leftForearmAngle = cur.leftForearmAngle + (target.leftForearmAngle - cur.leftForearmAngle) * 0.62f,
+            rightForearmAngle = cur.rightForearmAngle + (target.rightForearmAngle - cur.rightForearmAngle) * 0.62f,
+            leftThighAngle = cur.leftThighAngle + (target.leftThighAngle - cur.leftThighAngle) * 0.50f,
+            rightThighAngle = cur.rightThighAngle + (target.rightThighAngle - cur.rightThighAngle) * 0.50f,
+            leftShinAngle = cur.leftShinAngle + (target.leftShinAngle - cur.leftShinAngle) * 0.50f,
+            rightShinAngle = cur.rightShinAngle + (target.rightShinAngle - cur.rightShinAngle) * 0.50f,
         )
     }
 }

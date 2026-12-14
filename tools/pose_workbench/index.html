@@ -207,7 +207,11 @@
 </head>
 <body>
   <header>
-    <span class="title">BananaMR · 3D 企鹅姿态工作台</span>
+    <span class="title">BananaMR · 3D 骨骼姿态工作台</span>
+    <div class="group">
+      <button id="btnModelRabbit" class="active">星黛紫兔</button>
+      <button id="btnModelPenguin">卡通企鹅</button>
+    </div>
     <div class="group">
       <button id="btnWebcam">启用 Mac 摄像头</button>
       <label class="btn">加载本地视频/图片<input id="fileInput" type="file" accept="video/*,image/*" hidden /></label>
@@ -235,13 +239,13 @@
         <canvas id="canvas2d" width="512" height="512"></canvas>
       </div>
       <div class="viewport" id="viewport3d">
-        <span class="badge">3D 企鹅实时姿态（左键拖拽旋转视野）</span>
+        <span class="badge" id="badge3d">3D 星黛紫兔（15 骨骼蒙皮，左键拖拽旋转视野）</span>
       </div>
     </div>
 
     <aside>
       <div class="card">
-        <h3>推理与关节角度</h3>
+        <h3>推理与全身关节角度</h3>
         <div class="metrics">
           <div class="metric"><span>得分</span><span id="mScore">—</span></div>
           <div class="metric"><span>推理</span><span id="mInfer">—</span></div>
@@ -249,8 +253,10 @@
           <div class="metric"><span>朝向 Yaw</span><span id="mYaw">—</span></div>
           <div class="metric"><span>躯干 Roll</span><span id="mTorso">—</span></div>
           <div class="metric"><span>歪头 Head</span><span id="mHead">—</span></div>
-          <div class="metric"><span>左臂 Angle</span><span id="mLeftArm">—</span></div>
-          <div class="metric"><span>右臂 Angle</span><span id="mRightArm">—</span></div>
+          <div class="metric"><span>左上/前臂</span><span id="mLeftArm">—</span></div>
+          <div class="metric"><span>右上/前臂</span><span id="mRightArm">—</span></div>
+          <div class="metric"><span>左腿 髋/膝</span><span id="mLeftLeg">—</span></div>
+          <div class="metric"><span>右腿 髋/膝</span><span id="mRightLeg">—</span></div>
         </div>
       </div>
 
@@ -266,7 +272,7 @@
         直接执行项目真实资产：<br/>
         • <code>person_yolov8n_pose_320.tflite</code><br/>
         • <code>inference.json</code> 原生 JS 算子<br/>
-        • 4 段式企鹅 <code>.glb</code> 与 <code>HomeStage.kt</code> 同构驱动
+        • <code>rabbit.glb</code>（15 骨骼星黛紫兔）与 4 段式企鹅 / <code>HomeStage.kt</code> 同构驱动
       </div>
     </aside>
   </main>
@@ -288,6 +294,8 @@
       [7, "lEl 左肘"], [8, "rEl 右肘"],
       [9, "lWr 左腕"], [10, "rWr 右腕"],
       [11, "lHip 左髋"], [12, "rHip 右髋"],
+      [13, "lKnee 左膝"], [14, "rKnee 右膝"],
+      [15, "lAnk 左踝"], [16, "rAnk 右踝"],
     ];
     const SKELETON_EDGES = [
       [0, 1], [0, 2], [1, 3], [2, 4],
@@ -315,6 +323,7 @@
     const chkMirror = document.getElementById("chkMirror");
     const btnPause = document.getElementById("btnPause");
 
+    let activeModel = "rabbit"; // "rabbit" | "penguin"
     let runOp1 = null;
     let sourceMode = "image"; // "image" | "video" | "webcam"
     let mediaStream = null;
@@ -328,7 +337,10 @@
       initialized: false,
       cx: 256, cy: 256, w: 180, h: 360,
       torsoRoll: 0, headRoll: 0, facingYawOffset: 0,
-      leftArmAngle: 0.25, rightArmAngle: 0.25,
+      leftArmAngle: 0.45, rightArmAngle: 0.45,
+      leftForearmAngle: 0.45, rightForearmAngle: 0.45,
+      leftThighAngle: 0.04, rightThighAngle: 0.04,
+      leftShinAngle: 0.04, rightShinAngle: 0.04,
     };
 
     // --- Compile exact Operator 1 from inference.json ---
@@ -356,8 +368,14 @@
     controls.target.set(0, 0, 0);
     controls.enableDamping = true;
 
-    const ambientLight = new THREE.AmbientLight(0xffffff, 1.1);
-    scene.add(ambientLight);
+    const hemiLight = new THREE.HemisphereLight(0xf6f0ff, 0x3b3554, 0.9);
+    scene.add(hemiLight);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+    keyLight.position.set(1.5, 2.5, 3.0);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0xe9d5ff, 0.65);
+    rimLight.position.set(-1.5, 1.5, -2.5);
+    scene.add(rimLight);
     const grid = new THREE.GridHelper(4, 12, 0x334155, 0x1e293b);
     grid.position.y = -0.92;
     scene.add(grid);
@@ -365,16 +383,78 @@
     const rigPivot = new THREE.Group();
     scene.add(rigPivot);
 
-    const rig = { root: null, head: null, leftFlipper: null, rightFlipper: null };
-    async function loadPenguinRig() {
+    const penguinRig = { root: null, head: null, leftFlipper: null, rightFlipper: null };
+    const rabbitRig = { wrapper: null, bones: {}, bindLocal: {}, parentWorldConj: {} };
+    const RABBIT_PARENT_CHAINS = {
+      Head: ["Hips", "Spine", "Chest", "Neck"],
+      "UpperArm.L": ["Hips", "Spine", "Chest"],
+      "Forearm.L": ["Hips", "Spine", "Chest", "UpperArm.L"],
+      "UpperArm.R": ["Hips", "Spine", "Chest"],
+      "Forearm.R": ["Hips", "Spine", "Chest", "UpperArm.R"],
+      "Thigh.L": ["Hips"],
+      "Shin.L": ["Hips", "Thigh.L"],
+      "Thigh.R": ["Hips"],
+      "Shin.R": ["Hips", "Thigh.R"],
+    };
+
+    function syncActiveModelVisibility() {
+      if (rabbitRig.wrapper) rabbitRig.wrapper.visible = activeModel === "rabbit";
+      if (penguinRig.root) penguinRig.root.visible = activeModel === "penguin";
+      document.getElementById("btnModelRabbit").classList.toggle("active", activeModel === "rabbit");
+      document.getElementById("btnModelPenguin").classList.toggle("active", activeModel === "penguin");
+      document.getElementById("badge3d").textContent = activeModel === "rabbit"
+        ? "3D 星黛紫兔（15 骨骼蒙皮，左键拖拽旋转视野）"
+        : "3D 企鹅（4 段关节，左键拖拽旋转视野）";
+    }
+    document.getElementById("btnModelRabbit").addEventListener("click", () => {
+      activeModel = "rabbit";
+      syncActiveModelVisibility();
+    });
+    document.getElementById("btnModelPenguin").addEventListener("click", () => {
+      activeModel = "penguin";
+      syncActiveModelVisibility();
+    });
+
+    const normBone = (name) => name.replace(/\./g, "");
+
+    async function loadRigs() {
       const loader = new GLTFLoader();
-      const load = (url) => new Promise((resolve, reject) => loader.load(url, (g) => resolve(g.scene), undefined, reject));
-      const [body, head, leftFlipper, rightFlipper] = await Promise.all([
+      const load = (url) => new Promise((resolve, reject) => loader.load(url, resolve, undefined, reject));
+      const [rabbitGltf, bodyGltf, headGltf, leftGltf, rightGltf] = await Promise.all([
+        load("/assets/rabbit.glb"),
         load("/assets/penguin_body.glb"),
         load("/assets/penguin_head.glb"),
         load("/assets/penguin_flipper_left.glb"),
         load("/assets/penguin_flipper_right.glb"),
       ]);
+
+      const wrapper = new THREE.Group();
+      rabbitGltf.scene.position.set(0, -0.756, 0);
+      wrapper.add(rabbitGltf.scene);
+      rigPivot.add(wrapper);
+      rabbitRig.wrapper = wrapper;
+
+      let skinned = null;
+      rabbitGltf.scene.traverse((obj) => {
+        if (obj.isSkinnedMesh && !skinned) skinned = obj;
+      });
+      if (skinned?.skeleton) {
+        for (const bone of skinned.skeleton.bones) {
+          const key = normBone(bone.name);
+          rabbitRig.bones[key] = bone;
+          rabbitRig.bindLocal[key] = bone.quaternion.clone();
+        }
+        for (const [name, chain] of Object.entries(RABBIT_PARENT_CHAINS)) {
+          const pw = new THREE.Quaternion();
+          for (const anc of chain) {
+            const q = rabbitRig.bindLocal[normBone(anc)];
+            if (q) pw.multiply(q);
+          }
+          rabbitRig.parentWorldConj[normBone(name)] = pw.conjugate();
+        }
+      }
+
+      const body = bodyGltf.scene, head = headGltf.scene, leftFlipper = leftGltf.scene, rightFlipper = rightGltf.scene;
       head.position.set(0, 0.50, 0);
       leftFlipper.position.set(0.34, 0.44, 0.02);
       leftFlipper.rotation.z = 0.25;
@@ -382,10 +462,11 @@
       rightFlipper.rotation.z = -0.25;
       body.add(head, leftFlipper, rightFlipper);
       rigPivot.add(body);
-      rig.root = body;
-      rig.head = head;
-      rig.leftFlipper = leftFlipper;
-      rig.rightFlipper = rightFlipper;
+      penguinRig.root = body;
+      penguinRig.head = head;
+      penguinRig.leftFlipper = leftFlipper;
+      penguinRig.rightFlipper = rightFlipper;
+      syncActiveModelVisibility();
     }
 
     function resize3d() {
@@ -490,10 +571,11 @@
         return smoothed;
       }
       const lerp = (a, b, t) => a + (b - a) * t;
+      const clampStep = (cur, target) => Math.max(cur * 0.82, Math.min(cur * 1.22, target));
       smoothed.cx = lerp(smoothed.cx, obs.cx, 0.45);
       smoothed.cy = lerp(smoothed.cy, obs.cy, 0.45);
-      smoothed.w = lerp(smoothed.w, obs.w, 0.40);
-      smoothed.h = lerp(smoothed.h, obs.h, 0.40);
+      smoothed.w = lerp(smoothed.w, clampStep(smoothed.w, obs.w), 0.22);
+      smoothed.h = lerp(smoothed.h, clampStep(smoothed.h, obs.h), 0.22);
       smoothed.torsoRoll = lerp(smoothed.torsoRoll, obs.torsoRoll, 0.45);
       smoothed.headRoll = lerp(smoothed.headRoll, obs.headRoll, 0.45);
       const yawDiff = Math.atan2(
@@ -504,6 +586,12 @@
       smoothed.facingYawOffset = Math.atan2(Math.sin(rawYaw), Math.cos(rawYaw));
       smoothed.leftArmAngle = lerp(smoothed.leftArmAngle, obs.leftArmAngle, 0.62);
       smoothed.rightArmAngle = lerp(smoothed.rightArmAngle, obs.rightArmAngle, 0.62);
+      smoothed.leftForearmAngle = lerp(smoothed.leftForearmAngle, obs.leftForearmAngle, 0.62);
+      smoothed.rightForearmAngle = lerp(smoothed.rightForearmAngle, obs.rightForearmAngle, 0.62);
+      smoothed.leftThighAngle = lerp(smoothed.leftThighAngle, obs.leftThighAngle, 0.50);
+      smoothed.rightThighAngle = lerp(smoothed.rightThighAngle, obs.rightThighAngle, 0.50);
+      smoothed.leftShinAngle = lerp(smoothed.leftShinAngle, obs.leftShinAngle, 0.50);
+      smoothed.rightShinAngle = lerp(smoothed.rightShinAngle, obs.rightShinAngle, 0.50);
       return smoothed;
     }
 
@@ -511,19 +599,58 @@
     const Z_AXIS = new THREE.Vector3(0, 0, 1);
     const qTorso = new THREE.Quaternion();
     const qYaw = new THREE.Quaternion();
+    const _localAxis = new THREE.Vector3();
+    const _qBoneDelta = new THREE.Quaternion();
+
+    function rotateRabbitBoneRigZ(name, deltaRigZ) {
+      const key = normBone(name);
+      const b = rabbitRig.bones[key];
+      const bind = rabbitRig.bindLocal[key];
+      const pConj = rabbitRig.parentWorldConj[key];
+      if (!b || !bind || !pConj) return;
+      _localAxis.set(0, 0, 1).applyQuaternion(pConj).normalize();
+      _qBoneDelta.setFromAxisAngle(_localAxis, deltaRigZ);
+      b.quaternion.copy(_qBoneDelta).multiply(bind);
+    }
 
     function applyRigPose(pose) {
-      if (!rig.root || !pose) return;
+      if (!pose) return;
+      const activeRoot = activeModel === "rabbit" ? rabbitRig.wrapper : penguinRig.root;
+      if (!activeRoot) return;
       // Match HomeStage.kt: qZ(torsoRoll) * qY(facingYawOffset)
       qTorso.setFromAxisAngle(Z_AXIS, pose.torsoRoll);
       qYaw.setFromAxisAngle(Y_AXIS, pose.facingYawOffset);
-      rig.root.quaternion.copy(qTorso).multiply(qYaw);
+      activeRoot.quaternion.copy(qTorso).multiply(qYaw);
 
       const frontFactor = Math.cos(pose.facingYawOffset);
       const relHead = Math.max(-0.45, Math.min(0.45, pose.headRoll - pose.torsoRoll)) * frontFactor;
-      rig.head.quaternion.setFromAxisAngle(Z_AXIS, relHead);
-      rig.leftFlipper.quaternion.setFromAxisAngle(Z_AXIS, pose.leftArmAngle);
-      rig.rightFlipper.quaternion.setFromAxisAngle(Z_AXIS, -pose.rightArmAngle);
+
+      if (activeModel === "rabbit") {
+        rotateRabbitBoneRigZ("Head", relHead);
+        const lUpD = pose.leftArmAngle - 0.736;
+        const lFoD = (pose.leftForearmAngle - 0.491) - lUpD;
+        rotateRabbitBoneRigZ("UpperArm.L", lUpD);
+        rotateRabbitBoneRigZ("Forearm.L", lFoD);
+
+        const rUpD = -(pose.rightArmAngle - 0.736);
+        const rFoD = -((pose.rightForearmAngle - 0.491) - (pose.rightArmAngle - 0.736));
+        rotateRabbitBoneRigZ("UpperArm.R", rUpD);
+        rotateRabbitBoneRigZ("Forearm.R", rFoD);
+
+        const lThD = pose.leftThighAngle - 0.04;
+        const lShD = (pose.leftShinAngle - 0.06) - lThD;
+        rotateRabbitBoneRigZ("Thigh.L", lThD);
+        rotateRabbitBoneRigZ("Shin.L", lShD);
+
+        const rThD = -(pose.rightThighAngle - 0.04);
+        const rShD = -((pose.rightShinAngle - 0.06) - (pose.rightThighAngle - 0.04));
+        rotateRabbitBoneRigZ("Thigh.R", rThD);
+        rotateRabbitBoneRigZ("Shin.R", rShD);
+      } else {
+        penguinRig.head.quaternion.setFromAxisAngle(Z_AXIS, relHead);
+        penguinRig.leftFlipper.quaternion.setFromAxisAngle(Z_AXIS, Math.max(0.15, pose.leftArmAngle, pose.leftForearmAngle));
+        penguinRig.rightFlipper.quaternion.setFromAxisAngle(Z_AXIS, -Math.max(0.15, pose.rightArmAngle, pose.rightForearmAngle));
+      }
 
       if (chkArOverlay.checked) {
         const rect = canvas2d.getBoundingClientRect();
@@ -537,17 +664,14 @@
         const pxY = rect.top - vp.top + v * rect.height;
         const wx = ((pxX / vp.width) - 0.5) * visW;
         const wy = (0.5 - (pxY / vp.height)) * visH;
-        const targetWorldW = (pose.w / 512.0) * (rect.width / vp.width) * visW;
         const targetWorldH = (pose.h / 512.0) * (rect.height / vp.height) * visH;
         const arScale = Number(rngArScale.value) / 100;
-        const baseSx = (targetWorldW * 1.18) / 0.88;
-        const baseSy = (targetWorldH * 1.12) / 1.80;
-        const sx = baseSx * arScale;
-        const sy = baseSy * arScale;
-        const wxAdj = wx - Math.sin(pose.torsoRoll) * 0.44 * (baseSy - sy);
-        const wyAdj = wy + Math.cos(pose.torsoRoll) * 0.44 * (baseSy - sy);
+        const baseS = (targetWorldH * 1.12) / 1.80;
+        const s = baseS * arScale;
+        const wxAdj = wx - Math.sin(pose.torsoRoll) * 0.44 * (baseS - s);
+        const wyAdj = wy + Math.cos(pose.torsoRoll) * 0.44 * (baseS - s);
         rigPivot.position.set(wxAdj, wyAdj, 0);
-        rigPivot.scale.set(sx, sy, sx);
+        rigPivot.scale.set(s, s, s);
         rigPivot.visible = true;
       } else {
         rigPivot.position.set(0, 0, 0);
@@ -636,8 +760,10 @@
       document.getElementById("mYaw").textContent = obs ? deg(obs.facingYawOffset) : "—";
       document.getElementById("mTorso").textContent = obs ? deg(obs.torsoRoll) : "—";
       document.getElementById("mHead").textContent = obs ? deg(obs.headRoll) : "—";
-      document.getElementById("mLeftArm").textContent = obs ? deg(obs.leftArmAngle) : "—";
-      document.getElementById("mRightArm").textContent = obs ? deg(obs.rightArmAngle) : "—";
+      document.getElementById("mLeftArm").textContent = obs ? `${deg(obs.leftArmAngle)}/${deg(obs.leftForearmAngle)}` : "—";
+      document.getElementById("mRightArm").textContent = obs ? `${deg(obs.rightArmAngle)}/${deg(obs.rightForearmAngle)}` : "—";
+      document.getElementById("mLeftLeg").textContent = obs ? `${deg(obs.leftThighAngle)}/${deg(obs.leftShinAngle)}` : "—";
+      document.getElementById("mRightLeg").textContent = obs ? `${deg(obs.rightThighAngle)}/${deg(obs.rightShinAngle)}` : "—";
 
       const tbody = document.getElementById("kpBody");
       if (!kps) {
@@ -671,7 +797,7 @@
         const buf = await res.arrayBuffer();
         const yolo = new Float32Array(buf);
         const uv = new Float32Array(48);
-        const detected = new Float32Array(80);
+        const detected = new Float32Array(128);
         runOp1(yolo, uv, detected);
 
         const score = detected[0];
@@ -683,6 +809,9 @@
             cx: detected[1], cy: detected[2], w: detected[3], h: detected[4],
             torsoRoll: detected[5], headRoll: detected[6], facingYawOffset: detected[7],
             leftArmAngle: detected[8], rightArmAngle: detected[9],
+            leftForearmAngle: detected[10], rightForearmAngle: detected[11],
+            leftThighAngle: detected[12], rightThighAngle: detected[13],
+            leftShinAngle: detected[14], rightShinAngle: detected[15],
           };
           kps = extractTopAnchorKps(yolo, score, obs.cx, obs.cy);
         }
@@ -780,7 +909,7 @@
 
     // --- Boot ---
     try {
-      await Promise.all([loadPipelineOp(), loadPenguinRig()]);
+      await Promise.all([loadPipelineOp(), loadRigs()]);
       resize3d();
       hiddenImg.src = "/demo/bananamr-pose.jpg";
       statusBar.textContent = "就绪（示例图）";

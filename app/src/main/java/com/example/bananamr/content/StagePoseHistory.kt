@@ -86,6 +86,16 @@ internal fun quatFromAxisZ(angleRad: Float): Quat {
     return Quat(0f, 0f, sin(half), cos(half))
 }
 
+internal fun quatConjugate(q: Quat): Quat = Quat(-q.x, -q.y, -q.z, q.w)
+
+internal fun quatFromAxisAngle(axis: Vector3, angleRad: Float): Quat {
+    val len = sqrt(axis.x * axis.x + axis.y * axis.y + axis.z * axis.z)
+    if (len < 1e-6f) return Quat.identity()
+    val half = 0.5f * angleRad
+    val s = sin(half) / len
+    return Quat(axis.x * s, axis.y * s, axis.z * s, cos(half))
+}
+
 internal fun quatMultiply(a: Quat, b: Quat): Quat = normalizeQuat(
     Quat(
         a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,

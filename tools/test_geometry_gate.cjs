@@ -34,27 +34,27 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     putAnchor(yolo, 300, 2, 160, 60, 160, 0.96);
 
     const uv = new Float32Array(48);
-    const detected = new Float32Array(80);
+    const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
 
     assert.ok(Math.abs(detected[0] - 0.96) < 1e-5);
-    assert.ok(Math.abs(detected[10] - 0.90) < 1e-5);
-    assert.ok(Math.abs(detected[70] - 0.60) < 1e-5);
+    assert.ok(Math.abs(detected[16] - 0.90) < 1e-5);
+    assert.ok(Math.abs(detected[112] - 0.60) < 1e-5);
     for (let p = 0; p < 3; p++) {
         assert.ok(uv[p * 2] >= 1 && uv[p * 2] <= 510);
         assert.ok(uv[p * 2 + 1] >= 1 && uv[p * 2 + 1] <= 510);
     }
 }
 
-// Test 2: 3-point median depth, metric width/height, Y-up negation, partial missing depth, and 90-float pose passthrough.
+// Test 2: 3-point median depth, metric width/height, Y-up negation, partial missing depth, and 138-float pose passthrough.
 {
-    const detected = new Float32Array(80);
+    const detected = new Float32Array(128);
     const uv = new Float32Array(48);
     const point = new Float32Array(72);
     const cam = new Float32Array([400, 0, 256, 0, 400, 256, 0, 0, 1]);
 
-    // Slot 0: centered at (256, 256), bbox 100x200 in 512px space + pose angles
-    detected.set([0.88, 256, 256, 100, 200, 0.22, -0.15, 0.40, 1.50, 0.30], 0);
+    // Slot 0: centered at (256, 256), bbox 100x200 in 512px space + 11 pose angles
+    detected.set([0.88, 256, 256, 100, 200, 0.22, -0.15, 0.40, 1.50, 0.30, 1.85, 0.55, 0.25, -0.10, 0.30, 0.05], 0);
     const pts0 = [
         [256, 232, 0.2, -0.12, -2.0],
         [246, 232, 0.15, -0.12, -2.04],
@@ -69,20 +69,20 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     });
 
     // Slot 1: 1 missing point, 1 background point (-5.0), 1 valid torso point (-2.0) -> closer middle (-2.0) wins
-    detected.set([0.65, 128, 256, 80, 180, 0, 0, 0, 0.25, 0.25], 10);
+    detected.set([0.65, 128, 256, 80, 180, 0, 0, 0, 0.45, 0.45, 0.45, 0.45, 0.04, 0.04, 0.04, 0.04], 16);
     uv.set([128, 256, 120, 256, 136, 256], 6);
     point.set([-0.6, 0.0, -2.0], 9);
     point.set([-1.5, 0.0, -5.0], 12);
 
     // Slot 2: detected candidate with all 3 depth points missing
-    detected.set([0.50, 384, 256, 80, 180, 0, 0, 0, 0.25, 0.25], 20);
+    detected.set([0.50, 384, 256, 80, 180, 0, 0, 0, 0.45, 0.45, 0.45, 0.45, 0.04, 0.04, 0.04, 0.04], 32);
     uv.set([384, 256, 376, 256, 392, 256], 12);
 
-    const result = new Float32Array(90);
+    const result = new Float32Array(138);
     vm.runInNewContext(projectDepth, { point, detected, uv, cam, result });
 
-    assert.equal(result[88], 3);
-    assert.equal(result[89], 2);
+    assert.equal(result[136], 3);
+    assert.equal(result[137], 2);
 
     // Slot 0: sorted z desc -> [-1.98, -2.0, -2.04], median idx 1 -> (256, 232, 0.2, -0.12, -2.0)
     assert.ok(Math.abs(result[0] - 0.88) < 1e-5);
@@ -96,13 +96,19 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     assert.ok(Math.abs(result[8] - 0.40) < 1e-5);
     assert.ok(Math.abs(result[9] - 1.50) < 1e-5);
     assert.ok(Math.abs(result[10] - 0.30) < 1e-5);
+    assert.ok(Math.abs(result[11] - 1.85) < 1e-5);
+    assert.ok(Math.abs(result[12] - 0.55) < 1e-5);
+    assert.ok(Math.abs(result[13] - 0.25) < 1e-5);
+    assert.ok(Math.abs(result[14] - (-0.10)) < 1e-5);
+    assert.ok(Math.abs(result[15] - 0.30) < 1e-5);
+    assert.ok(Math.abs(result[16] - 0.05) < 1e-5);
 
     // Slot 1: closer point -2.0 chosen over -5.0
-    assert.ok(Math.abs(result[11] - 0.65) < 1e-5);
-    assert.ok(Math.abs(result[14] - (-2.0)) < 1e-4);
+    assert.ok(Math.abs(result[17] - 0.65) < 1e-5);
+    assert.ok(Math.abs(result[20] - (-2.0)) < 1e-4);
 
     // Slot 2 zeroed
-    assert.equal(result[22], 0);
+    assert.equal(result[34], 0);
 }
 
 // Test 3: Keypoint pose extraction (front/back yaw, torso lean, head tilt, left/right arm raise, chest UVs).
@@ -134,22 +140,24 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     });
 
     const uv = new Float32Array(48);
-    const detected = new Float32Array(80);
+    const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
 
-    // Person 0: torsoRoll > 0, headRoll > 0, facingYaw near 0, leftArm near pi/2, rightArm resting low
+    // Person 0: torsoRoll > 0, headRoll > 0, facingYaw near 0, leftUpper/Forearm near pi/2, rightArm resting low
     assert.ok(detected[5] > 0.05 && detected[5] < 0.30, `expected +torsoRoll, got ${detected[5]}`);
     assert.ok(detected[6] > 0.15, `expected +headRoll, got ${detected[6]}`);
     assert.ok(Math.abs(detected[7]) < 0.45, `expected front yaw near 0, got ${detected[7]}`);
     assert.ok(Math.abs(detected[8] - Math.PI / 2) < 0.15, `expected leftArm ~1.57, got ${detected[8]}`);
-    assert.ok(detected[9] >= 0.219 && detected[9] < 0.40, `expected rightArm low, got ${detected[9]}`);
+    assert.ok(detected[9] >= 0.149 && detected[9] < 0.40, `expected rightArm low, got ${detected[9]}`);
+    assert.ok(Math.abs(detected[10] - Math.PI / 2) < 0.15, `expected leftForearm ~1.57, got ${detected[10]}`);
 
     // Stereo UV points lie inside chest (~x=253..263, y=214..242 in 512px space)
     assert.ok(uv[0] > 240 && uv[0] < 275 && uv[1] > 195 && uv[1] < 255);
 
-    // Person 1 (slot 1 -> detected offset 10): back-facing (~pi) + rightArm raised high (> 2.2 rad)
-    assert.ok(Math.abs(detected[17]) > 2.3, `expected back yaw near pi, got ${detected[17]}`);
-    assert.ok(detected[19] > 2.2, `expected rightArm overhead, got ${detected[19]}`);
+    // Person 1 (slot 1 -> detected offset 16): back-facing (~pi) + rightArm & rightForearm raised high (> 2.2 rad)
+    assert.ok(Math.abs(detected[23]) > 2.3, `expected back yaw near pi, got ${detected[23]}`);
+    assert.ok(detected[25] > 2.2, `expected rightArm overhead, got ${detected[25]}`);
+    assert.ok(detected[27] > 2.2, `expected rightForearm overhead, got ${detected[27]}`);
 }
 
 // Test 4: Bent-elbow wave in front of chest (inward wrist + low elbow) and low-confidence arm (c = 0.25).
@@ -165,9 +173,10 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
         12: [148, 190, 0.85],
     });
     const uv = new Float32Array(48);
-    const detected = new Float32Array(80);
+    const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
-    assert.ok(detected[8] > 1.8, `expected inward bent-arm wave > 1.8 rad even at c=0.25, got ${detected[8]}`);
+    assert.ok(detected[8] < 0.45, `expected relaxed upper arm, got ${detected[8]}`);
+    assert.ok(detected[10] > 1.8, `expected inward bent-forearm wave > 1.8 rad even at c=0.25, got ${detected[10]}`);
 }
 
 // Test 5: 360-degree orientation (right profile, left profile, and back-view with front-biased shoulders).
@@ -202,19 +211,16 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
         12: [250, 190, 0.85],
     });
     const uv = new Float32Array(48);
-    const detected = new Float32Array(80);
+    const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
     assert.ok(detected[7] > 1.1, `expected right profile yaw > 1.1 rad, got ${detected[7]}`);
-    assert.ok(detected[17] < -1.1, `expected left profile yaw < -1.1 rad, got ${detected[17]}`);
-    assert.ok(Math.abs(detected[27]) > 2.2, `expected back view yaw > 2.2 rad, got ${detected[27]}`);
+    assert.ok(detected[23] < -1.1, `expected left profile yaw < -1.1 rad, got ${detected[23]}`);
+    assert.ok(Math.abs(detected[39]) > 2.2, `expected back view yaw > 2.2 rad, got ${detected[39]}`);
 }
 
-// Test 6: Joint-aligned rig origin & scale (partial upper-body close-up + full-body shoulder/ankle alignment).
+// Test 6: Joint-aligned rig origin & scale + lower-body thigh/shin angles.
 {
     const yolo = new Float32Array(56 * ANCHORS);
-    // Person 0: Partial upper-body close-up (hips & ankles out of frame; bbox height = 140 in 320px -> 224 in 512px)
-    // In 512px: eyeY = 60*1.6 = 96, shY = 125*1.6 = 200 -> headScale = 104 / 0.325 = 320
-    // shSpan = 120*1.6 = 192 -> shScale = 192 / 0.72 = 266.7 -> pxPerUnitY ~ 296 -> outH512 ~ 476 > 224!
     putAnchor(yolo, 10, 160, 100, 180, 140, 0.93, {
         0: [160, 74, 0.95],
         1: [172, 60, 0.92],
@@ -222,7 +228,7 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
         5: [220, 125, 0.96],
         6: [100, 125, 0.96],
     });
-    // Person 1: Full-body pose (shoulders at y=80*1.6=128, ankles at y=290*1.6=464 -> pxPerUnitY = (464-128)/1.12 = 300)
+    // Person 1: Full-body pose with wide left-thigh / bent shin stance
     putAnchor(yolo, 20, 260, 185, 80, 230, 0.91, {
         0: [260, 42, 0.95],
         1: [266, 36, 0.90],
@@ -231,30 +237,123 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
         6: [235, 80, 0.96],
         11: [280, 195, 0.95],
         12: [240, 195, 0.95],
-        15: [275, 290, 0.92],
-        16: [245, 290, 0.92],
+        13: [298, 245, 0.94],  // lKnee outward (+X)
+        14: [232, 245, 0.94],  // rKnee
+        15: [296, 290, 0.92],  // lAnk
+        16: [230, 290, 0.92],  // rAnk
     });
     const uv = new Float32Array(48);
-    const detected = new Float32Array(80);
+    const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
 
-    // Person 0: life-size height >> cropped bbox 224px, shoulder Y matches shMidY (200), body width covers full shoulder span
     const p0Cy = detected[2], p0W = detected[3], p0H = detected[4];
     const p0PxPerY = (p0H * 1.12) / 1.80;
     const p0PxPerX = (p0W * 1.18) / 0.88;
     const p0ShY = p0Cy - 0.44 * p0PxPerY;
     assert.ok(p0H > 500, `expected close-up outH512 > 500, got ${p0H}`);
+    assert.ok(Math.abs(p0PxPerX - p0PxPerY) < 1e-4, `expected isotropic scale pxPerX==pxPerY, got ${p0PxPerX} vs ${p0PxPerY}`);
     assert.ok(p0Cy > 240, `expected outCy512 below shoulders (200), got ${p0Cy}`);
-    assert.ok(Math.abs(p0ShY - 200) < 2.0, `expected penguin shoulder Y near 200, got ${p0ShY}`);
-    assert.ok(0.445 * p0PxPerX > 95, `expected penguin half-width to cover shoulders (> 95px), got ${0.445 * p0PxPerX}`);
+    assert.ok(Math.abs(p0ShY - 200) < 2.0, `expected shoulder Y near 200, got ${p0ShY}`);
+    assert.ok(0.445 * p0PxPerX > 95, `expected body half-width to cover shoulders (> 95px), got ${0.445 * p0PxPerX}`);
 
-    // Person 1: shoulder Y matches 128 and rendered feet (y=+0.90) cover ankle Y (464)
-    const p1Cy = detected[12], p1H = detected[14];
+    // Person 1 (slot 1 -> offset 16)
+    const p1Cy = detected[18], p1W = detected[19], p1H = detected[20];
     const p1PxPerY = (p1H * 1.12) / 1.80;
+    const p1PxPerX = (p1W * 1.18) / 0.88;
     const p1ShY = p1Cy - 0.44 * p1PxPerY;
     const p1FeetY = p1Cy + 0.90 * p1PxPerY;
+    assert.ok(Math.abs(p1PxPerX - p1PxPerY) < 1e-4, `expected isotropic full-body scale, got ${p1PxPerX} vs ${p1PxPerY}`);
     assert.ok(Math.abs(p1ShY - 128) < 2.0, `expected full-body shoulder Y near 128, got ${p1ShY}`);
     assert.ok(p1FeetY > 464, `expected full-body feet Y (> 464) to cover ankle Y 464, got ${p1FeetY}`);
+    assert.ok(detected[28] > 0.25, `expected outward leftThigh angle > 0.25, got ${detected[28]}`);
+    assert.ok(Math.abs(detected[30]) < 0.20, `expected vertical leftShin angle near 0, got ${detected[30]}`);
+}
+
+// Test 7: Partial-body / single-shoulder cropping, clipped ankle rejection, and square bbox fallback remain strictly isotropic.
+{
+    const yolo = new Float32Array(56 * ANCHORS);
+    // Person 0: Right shoulder occluded at right frame edge, only lSh + nose + lHip inside frame.
+    putAnchor(yolo, 10, 290, 170, 56, 190, 0.92, {
+        0: [286, 52, 0.85],    // nose x = 457.6 in 512px
+        5: [302, 90, 0.90],    // lSh inside frame (y=144)
+        6: [318, 90, 0.05],    // rSh clipped/occluded at edge
+        11: [300, 185, 0.88],  // lHip inside frame (y=296) -> (296-144)/0.58 = 262.07 px/m
+    });
+    // Person 1: Ankle clipped at bottom edge (y=318 -> 508.8 > 502) should be rejected by kpInside in favor of hips (y=195).
+    putAnchor(yolo, 20, 160, 195, 80, 240, 0.90, {
+        0: [160, 42, 0.95],
+        5: [185, 80, 0.95],    // shY = 128
+        6: [135, 80, 0.95],
+        11: [180, 195, 0.95],  // hipY = 312 -> (312-128)/0.58 = 317.24 px/m
+        12: [140, 195, 0.95],
+        15: [180, 318, 0.90],  // lAnk clipped near bottom edge (y=508.8 >= 502)
+        16: [140, 318, 0.90],  // rAnk clipped near bottom edge
+    });
+    // Person 2: Square chest-up bbox with all keypoints missing/low-conf -> still strictly isotropic.
+    putAnchor(yolo, 30, 80, 160, 100, 100, 0.88, {});
+
+    const uv = new Float32Array(48);
+    const detected = new Float32Array(128);
+    vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
+
+    // Person 0: isotropic scale from shoulder-to-hip ((296-144)/0.541 * 1.80/1.12 = 451.5), anchored around nose.x (457.6)
+    const p0Cx = detected[1], p0W = detected[3], p0H = detected[4];
+    const p0Sx = (p0W * 1.18) / 0.88;
+    const p0Sy = (p0H * 1.12) / 1.80;
+    assert.ok(Math.abs(p0Sx - p0Sy) < 1e-4, `expected isotropic single-shoulder scale, got ${p0Sx} vs ${p0Sy}`);
+    assert.ok(p0H > 420 && p0H < 485, `expected hip-to-shoulder height ~451.5, got ${p0H}`);
+    assert.ok(Math.abs(p0Cx - 286 * 1.6) < 40, `expected single-shoulder cx anchored near nose.x (457.6), got ${p0Cx}`);
+
+    // Person 1 (slot 1 -> offset 16): clipped ankle ignored so scale uses hip tier ((312-128)/0.541 * 1.80/1.12 = 546.5)
+    const p1W = detected[19], p1H = detected[20];
+    const p1Sx = (p1W * 1.18) / 0.88;
+    const p1Sy = (p1H * 1.12) / 1.80;
+    assert.ok(Math.abs(p1Sx - p1Sy) < 1e-4, `expected isotropic clipped-ankle fallback, got ${p1Sx} vs ${p1Sy}`);
+    assert.ok(Math.abs(p1H - ((312 - 128) / 0.541) * (1.80 / 1.12)) < 2.0, `expected hip-tier height ~546.5, got ${p1H}`);
+
+    // Person 2 (slot 2 -> offset 32): pure square bbox still yields isotropic sx == sy
+    const p2W = detected[35], p2H = detected[36];
+    const p2Sx = (p2W * 1.18) / 0.88;
+    const p2Sy = (p2H * 1.12) / 1.80;
+    assert.ok(Math.abs(p2Sx - p2Sy) < 1e-4, `expected isotropic pure-bbox fallback, got ${p2Sx} vs ${p2Sy}`);
+}
+
+// Test 8: Signed inward forearm angle and torsoRoll compensation on limbs.
+{
+    const yolo = new Float32Array(56 * ANCHORS);
+    // Person leaning viewer's right (shMidX=176 > hipMidX=160 -> torsoRoll < -0.15):
+    // left forearm bent inward across belly, right arm and both legs hanging straight down in screen space.
+    putAnchor(yolo, 10, 160, 160, 110, 220, 0.93, {
+        0: [176, 65, 0.95],     // nose
+        1: [184, 58, 0.90],     // lEye
+        2: [168, 58, 0.90],     // rEye
+        5: [196, 100, 0.95],    // lSh (+X, tilted right)
+        6: [156, 100, 0.95],    // rSh
+        7: [198, 148, 0.90],    // lEl nearly straight down (slightly +X)
+        9: [172, 178, 0.90],    // lWr bent inward (-X) across belly
+        8: [156, 148, 0.90],    // rEl straight down (dx=0)
+        10: [156, 184, 0.90],   // rWr straight down (dx=0)
+        11: [178, 190, 0.95],   // lHip (hipMidX = 160 vs shMidX = 176 -> torsoRoll < 0)
+        12: [142, 190, 0.95],   // rHip
+        13: [178, 240, 0.92],   // lKnee straight down (dx=0)
+        14: [142, 240, 0.92],   // rKnee straight down (dx=0)
+        15: [178, 285, 0.90],   // lAnk straight down (dx=0)
+        16: [142, 285, 0.90],   // rAnk straight down (dx=0)
+    });
+    const uv = new Float32Array(48);
+    const detected = new Float32Array(128);
+    vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
+
+    const torsoRoll = detected[5];
+    const lForearm = detected[10];
+    const rArm = detected[9];
+    const lThigh = detected[12];
+    const rThigh = detected[13];
+    assert.ok(torsoRoll < -0.15, `expected -torsoRoll < -0.15, got ${torsoRoll}`);
+    assert.ok(lForearm < -0.35, `expected inward bent leftForearm < -0.35 rad, got ${lForearm}`);
+    assert.ok(Math.abs(rArm - torsoRoll) < 0.05, `expected vertical rightArm to compensate torsoRoll (~${torsoRoll.toFixed(3)}), got ${rArm}`);
+    assert.ok(Math.abs(lThigh + torsoRoll) < 0.05, `expected vertical leftThigh to compensate -torsoRoll (~${(-torsoRoll).toFixed(3)}), got ${lThigh}`);
+    assert.ok(Math.abs(rThigh - torsoRoll) < 0.05, `expected vertical rightThigh to compensate torsoRoll (~${torsoRoll.toFixed(3)}), got ${rThigh}`);
 }
 
 console.log("3-point YOLO-pose decode, pose angle extraction, NMS, edge clamping, metric projection, and median depth passed.");

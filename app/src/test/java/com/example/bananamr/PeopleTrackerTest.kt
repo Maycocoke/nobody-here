@@ -62,8 +62,8 @@ class PeopleTrackerTest {
             obs((i - 4) * 0.9f, Vector3(1.3f, 1.4f, 1.3f))
         }
         val smoothed = tracker.update(grown, 50)
-        // EMA 0.65 * 0.9 + 0.35 * 1.4 = 1.075
-        assertEquals(1.075f, smoothed[0].scale.y, 0.001f)
+        // Rate-limited target min(1.4, 0.9 * 1.22) = 1.098; EMA 0.78 * 0.9 + 0.22 * 1.098 = 0.94356
+        assertEquals(0.94356f, smoothed[0].scale.y, 0.001f)
 
         // Gap > 200ms snaps directly to the new scale
         val snapped = tracker.update(grown, 300)

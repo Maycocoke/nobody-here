@@ -27,17 +27,25 @@ internal enum class ReplacementModel(
     val heightMargin: Float,
     val offsetX: Float,
     val offsetY: Float,
+    val uniformScale: Boolean = false,
 ) {
-    PENGUIN("卡通企鹅", "asset://SpatialML/banana/penguin_body.glb", 0.88f, 1.80f, 1.18f, 1.12f, 0f, 0f),
-    BANANA("大香蕉", "asset://SpatialML/banana/banana.glb", 0.744f, 1.815f, 1.16f, 1.12f, 0.0133f, 0.0039f),
+    RABBIT("星黛紫兔", "asset://SpatialML/banana/rabbit.glb", 0.88f, 1.80f, 1.18f, 1.12f, 0f, 0f, true),
+    PENGUIN("卡通企鹅", "asset://SpatialML/banana/penguin_body.glb", 0.88f, 1.80f, 1.18f, 1.12f, 0f, 0f, true),
+    BANANA("大香蕉", "asset://SpatialML/banana/banana.glb", 0.744f, 1.815f, 1.16f, 1.12f, 0.0133f, 0.0039f, false),
 }
 
 internal data class PersonPose(
     val torsoRoll: Float = 0f,
     val headRoll: Float = 0f,
     val facingYawOffset: Float = 0f,
-    val leftArmAngle: Float = 0.25f,
-    val rightArmAngle: Float = 0.25f,
+    val leftArmAngle: Float = 0.45f,
+    val rightArmAngle: Float = 0.45f,
+    val leftForearmAngle: Float = 0.45f,
+    val rightForearmAngle: Float = 0.45f,
+    val leftThighAngle: Float = 0.04f,
+    val rightThighAngle: Float = 0.04f,
+    val leftShinAngle: Float = 0.04f,
+    val rightShinAngle: Float = 0.04f,
 )
 
 internal data class PersonObservation(
@@ -57,9 +65,9 @@ internal fun bananaObservationFromMetricBox(
     model: ReplacementModel = ReplacementModel.BANANA,
     pose: PersonPose = PersonPose(),
 ): PersonObservation {
-    val sx = (widthMeters * model.widthMargin / model.coverWidth).coerceIn(0.25f, 2.5f)
     val sy = (heightMeters * model.heightMargin / model.coverHeight).coerceIn(0.25f, 2.2f)
-    val sz = sx.coerceIn(0.45f, 1.8f)
+    val sx = if (model.uniformScale) sy else (widthMeters * model.widthMargin / model.coverWidth).coerceIn(0.25f, 2.5f)
+    val sz = if (model.uniformScale) sy else sx.coerceIn(0.45f, 1.8f)
     val position = Vector3(
         x - model.offsetX * sx,
         y - model.offsetY * sy,
@@ -74,7 +82,7 @@ internal data class TrackingReadback(
     val observations: List<PersonObservation>,
 ) {
     companion object {
-        const val STRIDE = 11
+        const val STRIDE = 17
         const val VALUE_COUNT = MAX_PEOPLE * STRIDE + 2
 
         fun decode(
@@ -110,8 +118,14 @@ internal data class TrackingReadback(
                         torsoRoll = values[offset + 6].coerceIn(-0.6f, 0.6f),
                         headRoll = values[offset + 7].coerceIn(-1.0f, 1.0f),
                         facingYawOffset = values[offset + 8].coerceIn(-kotlin.math.PI.toFloat(), kotlin.math.PI.toFloat()),
-                        leftArmAngle = values[offset + 9].coerceIn(0f, kotlin.math.PI.toFloat()),
-                        rightArmAngle = values[offset + 10].coerceIn(0f, kotlin.math.PI.toFloat()),
+                        leftArmAngle = values[offset + 9].coerceIn(-0.6f, kotlin.math.PI.toFloat()),
+                        rightArmAngle = values[offset + 10].coerceIn(-0.6f, kotlin.math.PI.toFloat()),
+                        leftForearmAngle = values[offset + 11].coerceIn(-1.2f, kotlin.math.PI.toFloat()),
+                        rightForearmAngle = values[offset + 12].coerceIn(-1.2f, kotlin.math.PI.toFloat()),
+                        leftThighAngle = values[offset + 13].coerceIn(-0.6f, 1.6f),
+                        rightThighAngle = values[offset + 14].coerceIn(-0.6f, 1.6f),
+                        leftShinAngle = values[offset + 15].coerceIn(-0.6f, 1.6f),
+                        rightShinAngle = values[offset + 16].coerceIn(-0.6f, 1.6f),
                     )
                     add(bananaObservationFromMetricBox(x, y, z, w, h, model = model, pose = pose))
                 }

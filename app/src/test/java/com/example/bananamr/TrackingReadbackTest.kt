@@ -13,7 +13,7 @@ class TrackingReadbackTest {
     @Test
     fun decodesMetricBoxesAndCountsCandidatesBeforeDepth() {
         val payload = FloatArray(TrackingReadback.VALUE_COUNT)
-        // Slot 0: valid person at (-2.0m) with 0.6m x 1.65m bounding box + pose angles
+        // Slot 0: valid person at (-2.0m) with 0.6m x 1.65m bounding box + 11 full-body pose angles
         payload[0] = 0.88f
         payload[1] = 0.30f
         payload[2] = 0.10f
@@ -25,13 +25,19 @@ class TrackingReadbackTest {
         payload[8] = 0.55f
         payload[9] = 1.40f
         payload[10] = 0.35f
+        payload[11] = 1.85f
+        payload[12] = 0.55f
+        payload[13] = 0.25f
+        payload[14] = -0.10f
+        payload[15] = 0.30f
+        payload[16] = 0.05f
         // Slot 1: score below threshold (filtered)
-        payload[11] = 0.20f
-        payload[12] = 0.50f
-        payload[13] = 0.10f
-        payload[14] = -2.00f
-        payload[15] = 0.60f
-        payload[16] = 1.65f
+        payload[17] = 0.20f
+        payload[18] = 0.50f
+        payload[19] = 0.10f
+        payload[20] = -2.00f
+        payload[21] = 0.60f
+        payload[22] = 1.65f
         payload[TrackingReadback.VALUE_COUNT - 2] = 3f
         payload[TrackingReadback.VALUE_COUNT - 1] = 2f
 
@@ -48,6 +54,12 @@ class TrackingReadbackTest {
         assertEquals(0.55f, obs.pose.facingYawOffset, 0.001f)
         assertEquals(1.40f, obs.pose.leftArmAngle, 0.001f)
         assertEquals(0.35f, obs.pose.rightArmAngle, 0.001f)
+        assertEquals(1.85f, obs.pose.leftForearmAngle, 0.001f)
+        assertEquals(0.55f, obs.pose.rightForearmAngle, 0.001f)
+        assertEquals(0.25f, obs.pose.leftThighAngle, 0.001f)
+        assertEquals(-0.10f, obs.pose.rightThighAngle, 0.001f)
+        assertEquals(0.30f, obs.pose.leftShinAngle, 0.001f)
+        assertEquals(0.05f, obs.pose.rightShinAngle, 0.001f)
     }
 
     @Test
@@ -89,14 +101,37 @@ class TrackingReadbackTest {
         payload[1] = 0.0f
         payload[2] = 0.0f
         payload[3] = -2.0f
-        payload[4] = 0.70f
+        payload[4] = 1.20f
         payload[5] = 1.70f
         payload[TrackingReadback.VALUE_COUNT - 2] = 1f
         payload[TrackingReadback.VALUE_COUNT - 1] = 1f
 
         val obs = TrackingReadback.decode(payload, ReplacementModel.PENGUIN).observations.single()
+        val expected = 1.70f * 1.12f / 1.80f
         assertEquals(-2.08f, obs.position.z, 0.001f)
-        assertEquals(0.70f * 1.18f / 0.88f, obs.scale.x, 0.001f)
-        assertEquals(1.70f * 1.12f / 1.80f, obs.scale.y, 0.001f)
+        assertEquals(expected, obs.scale.x, 0.001f)
+        assertEquals(expected, obs.scale.y, 0.001f)
+        assertEquals(expected, obs.scale.z, 0.001f)
+    }
+
+    @Test
+    fun anchorsRabbitTorsoCenterPivotAndKeepsUniformScaleUnderDistortedBox() {
+        val payload = FloatArray(TrackingReadback.VALUE_COUNT)
+        payload[0] = 0.90f
+        payload[1] = 0.0f
+        payload[2] = 0.10f
+        payload[3] = -2.0f
+        payload[4] = 1.40f
+        payload[5] = 1.80f
+        payload[TrackingReadback.VALUE_COUNT - 2] = 1f
+        payload[TrackingReadback.VALUE_COUNT - 1] = 1f
+
+        val obs = TrackingReadback.decode(payload, ReplacementModel.RABBIT).observations.single()
+        val sy = 1.80f * 1.12f / 1.80f
+        assertEquals(sy, obs.scale.x, 0.001f)
+        assertEquals(sy, obs.scale.y, 0.001f)
+        assertEquals(sy, obs.scale.z, 0.001f)
+        assertEquals(0.10f, obs.position.y, 0.001f)
+        assertEquals(-2.08f, obs.position.z, 0.001f)
     }
 }

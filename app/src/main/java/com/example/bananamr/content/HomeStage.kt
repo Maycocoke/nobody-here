@@ -37,8 +37,10 @@ import com.pico.spatial.core.ecs.AnchorComponent
 import com.pico.spatial.core.ecs.AnchorEntity
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.SkeletonPoseComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.anchor.AnchorTarget
+import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.tracking.DataProvider
 import com.pico.spatial.tracking.hmd.HMDTrackingData
@@ -85,7 +87,7 @@ internal object BananaAppState {
     var voiceEnabled by mutableStateOf(false)
     var audition by mutableStateOf(false)
     var voiceStatus by mutableStateOf("")
-    var selectedModel by mutableStateOf(ReplacementModel.PENGUIN)
+    var selectedModel by mutableStateOf(ReplacementModel.RABBIT)
     val poseHistory = StagePoseHistory()
 }
 
@@ -346,11 +348,8 @@ fun ControlPanelWindow(inStage: Boolean = false) {
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Button(
                 onClick = {
-                    val next = if (BananaAppState.selectedModel == ReplacementModel.PENGUIN) {
-                        ReplacementModel.BANANA
-                    } else {
-                        ReplacementModel.PENGUIN
-                    }
+                    val models = ReplacementModel.entries
+                    val next = models[(BananaAppState.selectedModel.ordinal + 1) % models.size]
                     BananaAppState.selectedModel = next
                     Log.i("BananaMR", "model_switched model=${next.name}")
                 },
@@ -636,7 +635,7 @@ fun BananaSpatialStage() {
             val targets = BananaAppState.mediaTargets
             modelPools.forEach { (kind, pool) ->
                 val isActiveKind = kind == activeKind
-                val isPenguin = kind == ReplacementModel.PENGUIN
+                val hasPoseRot = kind != ReplacementModel.BANANA
                 pool.forEachIndexed { slot, modelSlot ->
                     val live = if (isActiveKind && tracking) livePeople?.firstOrNull { it.slot == slot } else null
                     val sample = if (isActiveKind && !tracking) targets.getOrNull(slot) else null
@@ -646,7 +645,7 @@ fun BananaSpatialStage() {
                         val pose = live?.pose ?: PersonPose()
                         modelSlot.root.components.get<TransformComponent>()?.apply {
                             if (live != null && !emulator) {
-                                val fullRot = if (isPenguin) {
+                                val fullRot = if (hasPoseRot) {
                                     quatMultiply(
                                         live.rotation,
                                         quatMultiply(quatFromAxisZ(pose.torsoRoll), quatFromAxisY(pose.facingYawOffset)),
@@ -658,13 +657,13 @@ fun BananaSpatialStage() {
                                 setQuaternion(worldRoot.convertRotationFrom(fullRot, null))
                             } else {
                                 setPosition(position)
-                                if (isPenguin) {
+                                if (hasPoseRot) {
                                     setQuaternion(quatMultiply(quatFromAxisZ(pose.torsoRoll), quatFromAxisY(pose.facingYawOffset)))
                                 }
                             }
                             setScaleVector(scale ?: Vector3(1f, 1f, 1f))
                         }
-                        modelSlot.rig?.applyPose(pose)
+                        modelSlot.applyPose?.invoke(pose)
                     }
                     modelSlot.root.enabled = isActiveKind && !preview && position != null
                     if (modelSlot.root.enabled) enabledCount++
@@ -690,41 +689,141 @@ private class PenguinRig(
         val frontFactor = kotlin.math.cos(pose.facingYawOffset)
         val relHeadRoll = (pose.headRoll - pose.torsoRoll).coerceIn(-0.45f, 0.45f) * frontFactor
         head.components.get<TransformComponent>()?.setQuaternion(quatFromAxisZ(relHeadRoll))
-        leftFlipper.components.get<TransformComponent>()?.setQuaternion(quatFromAxisZ(pose.leftArmAngle))
-        rightFlipper.components.get<TransformComponent>()?.setQuaternion(quatFromAxisZ(-pose.rightArmAngle))
+        val lAngle = maxOf(0.15f, pose.leftArmAngle, pose.leftForearmAngle)
+        val rAngle = maxOf(0.15f, pose.rightArmAngle, pose.rightForearmAngle)
+        leftFlipper.components.get<TransformComponent>()?.setQuaternion(quatFromAxisZ(lAngle))
+        rightFlipper.components.get<TransformComponent>()?.setQuaternion(quatFromAxisZ(-rAngle))
+    }
+}
+
+private class RabbitRig private constructor(
+    private val skeletonPose: SkeletonPoseComponent,
+    private val actualJointName: Map<String, String>,
+    private val restRot: Map<String, Quat>,
+    private val parentWorldRot: Map<String, Quat>,
+) {
+    fun applyPose(pose: PersonPose) {
+        val frontFactor = kotlin.math.cos(pose.facingYawOffset)
+        val relHead = (pose.headRoll - pose.torsoRoll).coerceIn(-0.45f, 0.45f) * frontFactor
+        rotateBoneAroundRigZ("Head", relHead)
+
+        val lUpperDelta = pose.leftArmAngle - 0.736f
+        val lForeDelta = (pose.leftForearmAngle - 0.491f) - lUpperDelta
+        rotateBoneAroundRigZ("UpperArm.L", lUpperDelta)
+        rotateBoneAroundRigZ("Forearm.L", lForeDelta)
+
+        val rUpperDelta = -(pose.rightArmAngle - 0.736f)
+        val rForeDelta = -((pose.rightForearmAngle - 0.491f) - (pose.rightArmAngle - 0.736f))
+        rotateBoneAroundRigZ("UpperArm.R", rUpperDelta)
+        rotateBoneAroundRigZ("Forearm.R", rForeDelta)
+
+        val lThighDelta = pose.leftThighAngle - 0.04f
+        val lShinDelta = (pose.leftShinAngle - 0.06f) - lThighDelta
+        rotateBoneAroundRigZ("Thigh.L", lThighDelta)
+        rotateBoneAroundRigZ("Shin.L", lShinDelta)
+
+        val rThighDelta = -(pose.rightThighAngle - 0.04f)
+        val rShinDelta = -((pose.rightShinAngle - 0.06f) - (pose.rightThighAngle - 0.04f))
+        rotateBoneAroundRigZ("Thigh.R", rThighDelta)
+        rotateBoneAroundRigZ("Shin.R", rShinDelta)
+    }
+
+    private fun rotateBoneAroundRigZ(name: String, deltaRigZ: Float) {
+        val key = normJoint(name)
+        val actualName = actualJointName[key] ?: return
+        val bindLocal = restRot[key] ?: return
+        val parentWorld = parentWorldRot[key] ?: Quat.identity()
+        val localAxis = rotateVector(quatConjugate(parentWorld), Vector3(0f, 0f, 1f))
+        val target = quatMultiply(quatFromAxisAngle(localAxis, deltaRigZ), bindLocal)
+        skeletonPose.setJointRotation(actualName, target)
+    }
+
+    companion object {
+        private fun normJoint(name: String): String = name.replace(".", "")
+
+        private val PARENT_CHAINS = mapOf(
+            "Head" to listOf("Hips", "Spine", "Chest", "Neck"),
+            "UpperArm.L" to listOf("Hips", "Spine", "Chest"),
+            "Forearm.L" to listOf("Hips", "Spine", "Chest", "UpperArm.L"),
+            "UpperArm.R" to listOf("Hips", "Spine", "Chest"),
+            "Forearm.R" to listOf("Hips", "Spine", "Chest", "UpperArm.R"),
+            "Thigh.L" to listOf("Hips"),
+            "Shin.L" to listOf("Hips", "Thigh.L"),
+            "Thigh.R" to listOf("Hips"),
+            "Shin.R" to listOf("Hips", "Thigh.R"),
+        )
+
+        fun create(root: Entity): RabbitRig? {
+            val skinnedMesh = root.findSkinnedMeshEntity(includeDisabled = true).firstOrNull() ?: return null
+            val skeletonPose = SkeletonPoseComponent()
+            skinnedMesh.components.set(skeletonPose)
+            if (skeletonPose.getJointCount() <= 0) return null
+            val actualJointName = mutableMapOf<String, String>()
+            val restRot = mutableMapOf<String, Quat>()
+            for (rawName in skeletonPose.getJointNames()) {
+                val key = normJoint(rawName)
+                actualJointName[key] = rawName
+                skeletonPose.getJointTransform(rawName)?.quaternion?.let { restRot[key] = it }
+            }
+            val parentWorldRot = PARENT_CHAINS.entries.associate { (name, chain) ->
+                normJoint(name) to chain.fold(Quat.identity()) { acc, joint ->
+                    quatMultiply(acc, restRot[normJoint(joint)] ?: Quat.identity())
+                }
+            }
+            return RabbitRig(skeletonPose, actualJointName, restRot, parentWorldRot)
+        }
     }
 }
 
 private class ModelSlot(
     val root: Entity,
-    val rig: PenguinRig? = null,
+    val applyPose: ((PersonPose) -> Unit)? = null,
 )
 
 private suspend fun loadModelSlot(kind: ReplacementModel, parent: Entity): ModelSlot {
+    if (kind == ReplacementModel.RABBIT) {
+        val pivot = Entity().apply {
+            if (components.get<TransformComponent>() == null) {
+                components.set(TransformComponent())
+            }
+            enabled = false
+            parent.addChild(this)
+        }
+        val meshRoot = Entity.loadSuspend(kind.assetUri).apply {
+            (components.get<TransformComponent>() ?: TransformComponent().also { components.set(it) })
+                .setPosition(Vector3(0f, -0.756f, 0f))
+            pivot.addChild(this)
+        }
+        val rig = RabbitRig.create(meshRoot)
+        return ModelSlot(pivot, rig?.let { it::applyPose })
+    }
     val root = Entity.loadSuspend(kind.assetUri).apply {
         enabled = false
         parent.addChild(this)
     }
-    if (kind != ReplacementModel.PENGUIN) {
-        return ModelSlot(root, null)
-    }
-    val head = Entity.loadSuspend("asset://SpatialML/banana/penguin_head.glb").apply {
-        components.get<TransformComponent>()?.setPosition(Vector3(0f, 0.50f, 0f))
-        root.addChild(this)
-    }
-    val leftFlipper = Entity.loadSuspend("asset://SpatialML/banana/penguin_flipper_left.glb").apply {
-        components.get<TransformComponent>()?.apply {
-            setPosition(Vector3(0.34f, 0.44f, 0.02f))
-            setQuaternion(quatFromAxisZ(0.25f))
+    return when (kind) {
+        ReplacementModel.PENGUIN -> {
+            val head = Entity.loadSuspend("asset://SpatialML/banana/penguin_head.glb").apply {
+                components.get<TransformComponent>()?.setPosition(Vector3(0f, 0.50f, 0f))
+                root.addChild(this)
+            }
+            val leftFlipper = Entity.loadSuspend("asset://SpatialML/banana/penguin_flipper_left.glb").apply {
+                components.get<TransformComponent>()?.apply {
+                    setPosition(Vector3(0.34f, 0.44f, 0.02f))
+                    setQuaternion(quatFromAxisZ(0.25f))
+                }
+                root.addChild(this)
+            }
+            val rightFlipper = Entity.loadSuspend("asset://SpatialML/banana/penguin_flipper_right.glb").apply {
+                components.get<TransformComponent>()?.apply {
+                    setPosition(Vector3(-0.34f, 0.44f, 0.02f))
+                    setQuaternion(quatFromAxisZ(-0.25f))
+                }
+                root.addChild(this)
+            }
+            val rig = PenguinRig(head, leftFlipper, rightFlipper)
+            ModelSlot(root, rig::applyPose)
         }
-        root.addChild(this)
+        ReplacementModel.BANANA, ReplacementModel.RABBIT -> ModelSlot(root, null)
     }
-    val rightFlipper = Entity.loadSuspend("asset://SpatialML/banana/penguin_flipper_right.glb").apply {
-        components.get<TransformComponent>()?.apply {
-            setPosition(Vector3(-0.34f, 0.44f, 0.02f))
-            setQuaternion(quatFromAxisZ(-0.25f))
-        }
-        root.addChild(this)
-    }
-    return ModelSlot(root, PenguinRig(head, leftFlipper, rightFlipper))
 }
