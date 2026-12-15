@@ -36,3 +36,8 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Downloaded desktop workbench ONNX models & Python cache
+tools/pose_workbench/.models/
+**/__pycache__/
+*.pyc

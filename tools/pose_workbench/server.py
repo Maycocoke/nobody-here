@@ -6,9 +6,11 @@ import argparse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
+import json
 import mimetypes
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 
@@ -16,8 +18,13 @@ from ai_edge_litert.interpreter import Interpreter
 import numpy as np
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[2]
 WORKBENCH_DIR = Path(__file__).resolve().parent
+if str(WORKBENCH_DIR) not in sys.path:
+    sys.path.insert(0, str(WORKBENCH_DIR))
+
+from rtmw3d_engine import Rtmw3dEngine
+
+ROOT = Path(__file__).resolve().parents[2]
 ASSETS_DIR = ROOT / "app/src/main/assets/SpatialML/banana"
 DEMO_DIR = ROOT / "app/src/debug/assets/demo"
 MODEL_PATH = ASSETS_DIR / "model/person_yolov8n_pose_320.tflite"
@@ -67,12 +74,12 @@ def resolve_safe(base_dir: Path, rel_path: str) -> Path | None:
     return None
 
 
-def make_handler(engine: PoseEngine):
+def make_handler(engine2d: PoseEngine, engine3d: Rtmw3dEngine):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, format: str, *args) -> None:
-            # Suppress noisy per-frame /api/infer logs while keeping errors visible.
+            # Suppress noisy per-frame /api/infer* logs while keeping errors visible.
             if args and "/api/infer" in str(args[0]) and "200" in str(args):
                 return
             super().log_message(format, *args)
@@ -120,6 +127,9 @@ def make_handler(engine: PoseEngine):
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
                 self._serve_file(WORKBENCH_DIR / "index.html")
+            elif path == "/api/status":
+                payload = json.dumps({"ok": True, "engines": ["rtmw3d", "yolov8n"]}).encode("utf-8")
+                self._send_bytes(HTTPStatus.OK, payload, "application/json")
             elif path.startswith("/assets/"):
                 self._serve_file(resolve_safe(ASSETS_DIR, path[len("/assets/"):]))
             elif path.startswith("/demo/"):
@@ -129,7 +139,7 @@ def make_handler(engine: PoseEngine):
 
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
-            if path != "/api/infer":
+            if path not in ("/api/infer", "/api/infer3d"):
                 self._send_bytes(HTTPStatus.NOT_FOUND, b"Not found", "text/plain; charset=utf-8")
                 return
             length = int(self.headers.get("Content-Length") or "0")
@@ -138,7 +148,17 @@ def make_handler(engine: PoseEngine):
                 return
             body = self.rfile.read(length)
             try:
-                raw_bytes, elapsed_ms = engine.infer(body)
+                if path == "/api/infer3d":
+                    result = engine3d.infer(body)
+                    raw_bytes = json.dumps(result).encode("utf-8")
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        raw_bytes,
+                        "application/json",
+                        {"X-Infer-Ms": f"{result.get('inferMs', 0.0):.2f}"},
+                    )
+                    return
+                raw_bytes, elapsed_ms = engine2d.infer(body)
             except Exception as exc:  # noqa: BLE001
                 self._send_bytes(HTTPStatus.BAD_REQUEST, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
                 return
@@ -157,8 +177,9 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     args = parser.parse_args()
 
-    engine = PoseEngine(MODEL_PATH)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine))
+    engine2d = PoseEngine(MODEL_PATH)
+    engine3d = Rtmw3dEngine()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine2d, engine3d))
     print(f"BananaMR pose workbench listening on http://127.0.0.1:{args.port}")
     server.serve_forever()
 

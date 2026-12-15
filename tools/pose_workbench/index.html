@@ -209,6 +209,10 @@
   <header>
     <span class="title">BananaMR · 3D 骨骼姿态工作台</span>
     <div class="group">
+      <button id="btnEngine3d" class="active" title="RTMDet-nano 裁剪 + RTMW3D-L 全 3D 关键点">RTMDet + RTMW3D (真3D)</button>
+      <button id="btnEngine2d" title="YOLOv8n-pose 端侧 2D">YOLOv8n-pose (2D)</button>
+    </div>
+    <div class="group">
       <button id="btnModelRabbit" class="active">星黛紫兔</button>
       <button id="btnModelPenguin">卡通企鹅</button>
     </div>
@@ -255,6 +259,8 @@
           <div class="metric"><span>歪头 Head</span><span id="mHead">—</span></div>
           <div class="metric"><span>左上/前臂</span><span id="mLeftArm">—</span></div>
           <div class="metric"><span>右上/前臂</span><span id="mRightArm">—</span></div>
+          <div class="metric"><span>左/右手腕 ΔZ</span><span id="mWristZ">—</span></div>
+          <div class="metric"><span>左/右脚踝 ΔZ</span><span id="mAnkleZ">—</span></div>
           <div class="metric"><span>左腿 髋/膝</span><span id="mLeftLeg">—</span></div>
           <div class="metric"><span>右腿 髋/膝</span><span id="mRightLeg">—</span></div>
         </div>
@@ -263,16 +269,15 @@
       <div class="card">
         <h3>关键点置信度（Top-1 锚点）</h3>
         <table class="kps">
-          <thead><tr><th>关键点</th><th>坐标 (512px)</th><th>Conf</th></tr></thead>
+          <thead><tr><th>关键点</th><th>坐标 (512px) / Z</th><th>Conf</th></tr></thead>
           <tbody id="kpBody"></tbody>
         </table>
       </div>
 
       <div class="card" style="font-size:12px; color:var(--muted); line-height:1.5;">
-        直接执行项目真实资产：<br/>
-        • <code>person_yolov8n_pose_320.tflite</code><br/>
-        • <code>inference.json</code> 原生 JS 算子<br/>
-        • <code>rabbit.glb</code>（15 骨骼星黛紫兔）与 4 段式企鹅 / <code>HomeStage.kt</code> 同构驱动
+        真 3D 管线与对比基线：<br/>
+        • 真3D：<code>rtmdet-n-person.onnx</code> 裁剪 + <code>rtmw3d-l-fp16.onnx</code> 全 3D 驱动<br/>
+        • 2D基线：<code>person_yolov8n_pose_320.tflite</code> + <code>inference.json</code>
       </div>
     </aside>
   </main>
@@ -323,6 +328,7 @@
     const chkMirror = document.getElementById("chkMirror");
     const btnPause = document.getElementById("btnPause");
 
+    let engineMode = "3d"; // "3d" (RTMDet+RTMW3D) | "2d" (YOLOv8n-pose)
     let activeModel = "rabbit"; // "rabbit" | "penguin"
     let runOp1 = null;
     let sourceMode = "image"; // "image" | "video" | "webcam"
@@ -331,16 +337,21 @@
     let inferBusy = false;
     let lastObs = null;
     let lastInferMs = 0;
+    let lastDetMs = 0;
+    let lastPoseMs = 0;
     let fpsCounter = { frames: 0, lastAt: performance.now(), value: 0 };
 
     const smoothed = {
       initialized: false,
       cx: 256, cy: 256, w: 180, h: 360,
-      torsoRoll: 0, headRoll: 0, facingYawOffset: 0,
+      torsoRoll: 0, torsoPitch: 0,
+      headRoll: 0, headYaw: 0, headPitch: 0,
+      facingYawOffset: 0, hipsValid: true,
       leftArmAngle: 0.45, rightArmAngle: 0.45,
       leftForearmAngle: 0.45, rightForearmAngle: 0.45,
       leftThighAngle: 0.04, rightThighAngle: 0.04,
       leftShinAngle: 0.04, rightShinAngle: 0.04,
+      kp3d: null,
     };
 
     // --- Compile exact Operator 1 from inference.json ---
@@ -384,8 +395,12 @@
     scene.add(rigPivot);
 
     const penguinRig = { root: null, head: null, leftFlipper: null, rightFlipper: null };
-    const rabbitRig = { wrapper: null, bones: {}, bindLocal: {}, parentWorldConj: {} };
+    const rabbitRig = { wrapper: null, bones: {}, bindLocal: {}, parentWorldConj: {}, bindWorld: {} };
     const RABBIT_PARENT_CHAINS = {
+      Hips: ["Hips"],
+      Spine: ["Hips", "Spine"],
+      Chest: ["Hips", "Spine", "Chest"],
+      Neck: ["Hips", "Spine", "Chest", "Neck"],
       Head: ["Hips", "Spine", "Chest", "Neck"],
       "UpperArm.L": ["Hips", "Spine", "Chest"],
       "Forearm.L": ["Hips", "Spine", "Chest", "UpperArm.L"],
@@ -397,14 +412,31 @@
       "Shin.R": ["Hips", "Thigh.R"],
     };
 
+    function syncEngineModeUi() {
+      document.getElementById("btnEngine3d").classList.toggle("active", engineMode === "3d");
+      document.getElementById("btnEngine2d").classList.toggle("active", engineMode === "2d");
+      smoothed.initialized = false;
+      smoothed.kp3d = null;
+      syncActiveModelVisibility();
+    }
+    document.getElementById("btnEngine3d").addEventListener("click", () => {
+      engineMode = "3d";
+      syncEngineModeUi();
+    });
+    document.getElementById("btnEngine2d").addEventListener("click", () => {
+      engineMode = "2d";
+      syncEngineModeUi();
+    });
+
     function syncActiveModelVisibility() {
       if (rabbitRig.wrapper) rabbitRig.wrapper.visible = activeModel === "rabbit";
       if (penguinRig.root) penguinRig.root.visible = activeModel === "penguin";
       document.getElementById("btnModelRabbit").classList.toggle("active", activeModel === "rabbit");
       document.getElementById("btnModelPenguin").classList.toggle("active", activeModel === "penguin");
+      const engLabel = engineMode === "3d" ? "RTMDet+RTMW3D 真3D" : "YOLOv8n 2D";
       document.getElementById("badge3d").textContent = activeModel === "rabbit"
-        ? "3D 星黛紫兔（15 骨骼蒙皮，左键拖拽旋转视野）"
-        : "3D 企鹅（4 段关节，左键拖拽旋转视野）";
+        ? `3D 星黛紫兔（${engLabel}，15 骨骼蒙皮，左键拖拽旋转视野）`
+        : `3D 企鹅（${engLabel}，4 段关节，左键拖拽旋转视野）`;
     }
     document.getElementById("btnModelRabbit").addEventListener("click", () => {
       activeModel = "rabbit";
@@ -450,7 +482,9 @@
             const q = rabbitRig.bindLocal[normBone(anc)];
             if (q) pw.multiply(q);
           }
-          rabbitRig.parentWorldConj[normBone(name)] = pw.conjugate();
+          const key = normBone(name);
+          rabbitRig.bindWorld[key] = pw.clone();
+          rabbitRig.parentWorldConj[key] = pw.conjugate();
         }
       }
 
@@ -567,7 +601,10 @@
     function updateSmoothed(obs) {
       if (!obs) return null;
       if (!chkSmooth.checked || !smoothed.initialized) {
-        Object.assign(smoothed, obs, { initialized: true });
+        Object.assign(smoothed, obs, {
+          initialized: true,
+          kp3d: obs.kp3d ? obs.kp3d.map((p) => ({ ...p })) : null,
+        });
         return smoothed;
       }
       const lerp = (a, b, t) => a + (b - a) * t;
@@ -577,7 +614,11 @@
       smoothed.w = lerp(smoothed.w, clampStep(smoothed.w, obs.w), 0.22);
       smoothed.h = lerp(smoothed.h, clampStep(smoothed.h, obs.h), 0.22);
       smoothed.torsoRoll = lerp(smoothed.torsoRoll, obs.torsoRoll, 0.45);
+      smoothed.torsoPitch = lerp(smoothed.torsoPitch || 0, obs.torsoPitch || 0, 0.35);
       smoothed.headRoll = lerp(smoothed.headRoll, obs.headRoll, 0.45);
+      smoothed.headYaw = lerp(smoothed.headYaw || 0, obs.headYaw || 0, 0.45);
+      smoothed.headPitch = lerp(smoothed.headPitch || 0, obs.headPitch || 0, 0.40);
+      smoothed.hipsValid = obs.hipsValid !== false;
       const yawDiff = Math.atan2(
         Math.sin(obs.facingYawOffset - smoothed.facingYawOffset),
         Math.cos(obs.facingYawOffset - smoothed.facingYawOffset)
@@ -592,15 +633,38 @@
       smoothed.rightThighAngle = lerp(smoothed.rightThighAngle, obs.rightThighAngle, 0.50);
       smoothed.leftShinAngle = lerp(smoothed.leftShinAngle, obs.leftShinAngle, 0.50);
       smoothed.rightShinAngle = lerp(smoothed.rightShinAngle, obs.rightShinAngle, 0.50);
+      if (obs.kp3d) {
+        if (!smoothed.kp3d || smoothed.kp3d.length !== obs.kp3d.length) {
+          smoothed.kp3d = obs.kp3d.map((p) => ({ ...p }));
+        } else {
+          for (let i = 0; i < obs.kp3d.length; i++) {
+            const sp = smoothed.kp3d[i];
+            const tp = obs.kp3d[i];
+            const t = tp.c > 0.25 ? 0.52 : 0.20;
+            sp.x = lerp(sp.x, tp.x, t);
+            sp.y = lerp(sp.y, tp.y, t);
+            sp.z = lerp(sp.z, tp.z, 0.42);
+            sp.c = tp.c;
+          }
+        }
+      } else {
+        smoothed.kp3d = null;
+      }
       return smoothed;
     }
 
+    const X_AXIS = new THREE.Vector3(1, 0, 0);
     const Y_AXIS = new THREE.Vector3(0, 1, 0);
     const Z_AXIS = new THREE.Vector3(0, 0, 1);
     const qTorso = new THREE.Quaternion();
     const qYaw = new THREE.Quaternion();
+    const qPitch = new THREE.Quaternion();
     const _localAxis = new THREE.Vector3();
     const _qBoneDelta = new THREE.Quaternion();
+    const _vDir = new THREE.Vector3();
+    const _vBindDir = new THREE.Vector3();
+    const _qParentInv = new THREE.Quaternion();
+    const _curWorld = {};
 
     function rotateRabbitBoneRigZ(name, deltaRigZ) {
       const key = normBone(name);
@@ -613,43 +677,132 @@
       b.quaternion.copy(_qBoneDelta).multiply(bind);
     }
 
+    function aimRabbitBone3D(name, parentName, worldDir) {
+      const key = normBone(name);
+      const pKey = normBone(parentName);
+      const b = rabbitRig.bones[key];
+      const bind = rabbitRig.bindLocal[key];
+      const pWorld = _curWorld[pKey];
+      if (!b || !bind || !pWorld) return;
+      if (!worldDir) {
+        b.quaternion.copy(bind);
+        _curWorld[key] = (_curWorld[key] || new THREE.Quaternion()).copy(pWorld).multiply(bind);
+        return;
+      }
+      _qParentInv.copy(pWorld).invert();
+      _vDir.copy(worldDir).applyQuaternion(_qParentInv).normalize();
+      _vBindDir.set(0, 1, 0).applyQuaternion(bind).normalize();
+      _qBoneDelta.setFromUnitVectors(_vBindDir, _vDir);
+      b.quaternion.copy(_qBoneDelta).multiply(bind);
+      _curWorld[key] = (_curWorld[key] || new THREE.Quaternion()).copy(pWorld).multiply(b.quaternion);
+    }
+
+    function segWorldDir3D(kp3d, iA, iB, expectedLenM = 0.28, minLen = 0.04) {
+      const a = kp3d[iA], b = kp3d[iB];
+      if (!a || !b || a.c < 0.25 || b.c < 0.25) return null;
+      const dx = b.x - a.x, dy = b.y - a.y, rawDz = b.z - a.z;
+      const len2d = Math.hypot(dx, dy);
+      const foreshort = Math.max(0, Math.min(1, (0.88 - len2d / expectedLenM) / 0.35));
+      const zWeight = 0.15 + 0.85 * foreshort;
+      const maxDz = Math.sqrt(Math.max(0, expectedLenM * expectedLenM - len2d * len2d)) * 1.15 + 0.06;
+      const dz = Math.max(-maxDz, Math.min(maxDz, rawDz * zWeight));
+      const len = Math.hypot(dx, dy, dz);
+      if (len < minLen) return null;
+      return new THREE.Vector3(dx / len, dy / len, dz / len);
+    }
+
+    function applyRabbitPose3D(pose) {
+      const kp3d = pose.kp3d;
+      const rootQuat = rabbitRig.wrapper.quaternion;
+      qTorso.setFromAxisAngle(Z_AXIS, pose.torsoRoll);
+      qYaw.setFromAxisAngle(Y_AXIS, pose.facingYawOffset);
+      qPitch.setFromAxisAngle(X_AXIS, pose.torsoPitch || 0);
+      rootQuat.copy(qTorso).multiply(qYaw).multiply(qPitch);
+
+      for (const base of ["Hips", "Spine", "Chest", "Neck"]) {
+        const key = normBone(base);
+        const bw = rabbitRig.bindWorld[key];
+        if (bw) _curWorld[key] = (_curWorld[key] || new THREE.Quaternion()).copy(rootQuat).multiply(bw);
+      }
+
+      // Independent Head Roll / Yaw / Pitch so turning head left/right doesn't bend Neck sideways
+      const headBone = rabbitRig.bones["Head"];
+      const headBind = rabbitRig.bindLocal["Head"];
+      if (headBone && headBind) {
+        const frontFactor = Math.cos(pose.facingYawOffset);
+        const relHeadRoll = Math.max(-0.45, Math.min(0.45, pose.headRoll - pose.torsoRoll)) * frontFactor;
+        qYaw.setFromAxisAngle(Y_AXIS, pose.headYaw || 0);
+        qTorso.setFromAxisAngle(Z_AXIS, relHeadRoll);
+        qPitch.setFromAxisAngle(X_AXIS, pose.headPitch || 0);
+        headBone.quaternion.copy(qYaw).multiply(qTorso).multiply(qPitch).multiply(headBind);
+      }
+
+      // Left / Right Arm 3D chains (UpperArm -> Forearm, foreshortening-gated Z)
+      const lUpDir = segWorldDir3D(kp3d, 5, 7, 0.28) || segWorldDir3D(kp3d, 5, 9, 0.50);
+      const lFoDir = segWorldDir3D(kp3d, 7, 9, 0.25);
+      aimRabbitBone3D("UpperArm.L", "Chest", lUpDir);
+      aimRabbitBone3D("Forearm.L", "UpperArm.L", lFoDir);
+
+      const rUpDir = segWorldDir3D(kp3d, 6, 8, 0.28) || segWorldDir3D(kp3d, 6, 10, 0.50);
+      const rFoDir = segWorldDir3D(kp3d, 8, 10, 0.25);
+      aimRabbitBone3D("UpperArm.R", "Chest", rUpDir);
+      aimRabbitBone3D("Forearm.R", "UpperArm.R", rFoDir);
+
+      // Left / Right Leg 3D chains (disabled in half-body views when hips are hallucinated)
+      const legsActive = pose.hipsValid !== false;
+      const lThDir = legsActive ? (segWorldDir3D(kp3d, 11, 13, 0.40) || segWorldDir3D(kp3d, 11, 15, 0.78)) : null;
+      const lShDir = legsActive ? segWorldDir3D(kp3d, 13, 15, 0.38) : null;
+      aimRabbitBone3D("Thigh.L", "Hips", lThDir);
+      aimRabbitBone3D("Shin.L", "Thigh.L", lShDir);
+
+      const rThDir = legsActive ? (segWorldDir3D(kp3d, 12, 14, 0.40) || segWorldDir3D(kp3d, 12, 16, 0.78)) : null;
+      const rShDir = legsActive ? segWorldDir3D(kp3d, 14, 16, 0.38) : null;
+      aimRabbitBone3D("Thigh.R", "Hips", rThDir);
+      aimRabbitBone3D("Shin.R", "Thigh.R", rShDir);
+    }
+
     function applyRigPose(pose) {
       if (!pose) return;
       const activeRoot = activeModel === "rabbit" ? rabbitRig.wrapper : penguinRig.root;
       if (!activeRoot) return;
-      // Match HomeStage.kt: qZ(torsoRoll) * qY(facingYawOffset)
-      qTorso.setFromAxisAngle(Z_AXIS, pose.torsoRoll);
-      qYaw.setFromAxisAngle(Y_AXIS, pose.facingYawOffset);
-      activeRoot.quaternion.copy(qTorso).multiply(qYaw);
 
-      const frontFactor = Math.cos(pose.facingYawOffset);
-      const relHead = Math.max(-0.45, Math.min(0.45, pose.headRoll - pose.torsoRoll)) * frontFactor;
-
-      if (activeModel === "rabbit") {
-        rotateRabbitBoneRigZ("Head", relHead);
-        const lUpD = pose.leftArmAngle - 0.736;
-        const lFoD = (pose.leftForearmAngle - 0.491) - lUpD;
-        rotateRabbitBoneRigZ("UpperArm.L", lUpD);
-        rotateRabbitBoneRigZ("Forearm.L", lFoD);
-
-        const rUpD = -(pose.rightArmAngle - 0.736);
-        const rFoD = -((pose.rightForearmAngle - 0.491) - (pose.rightArmAngle - 0.736));
-        rotateRabbitBoneRigZ("UpperArm.R", rUpD);
-        rotateRabbitBoneRigZ("Forearm.R", rFoD);
-
-        const lThD = pose.leftThighAngle - 0.04;
-        const lShD = (pose.leftShinAngle - 0.06) - lThD;
-        rotateRabbitBoneRigZ("Thigh.L", lThD);
-        rotateRabbitBoneRigZ("Shin.L", lShD);
-
-        const rThD = -(pose.rightThighAngle - 0.04);
-        const rShD = -((pose.rightShinAngle - 0.06) - (pose.rightThighAngle - 0.04));
-        rotateRabbitBoneRigZ("Thigh.R", rThD);
-        rotateRabbitBoneRigZ("Shin.R", rShD);
+      if (activeModel === "rabbit" && pose.kp3d) {
+        applyRabbitPose3D(pose);
       } else {
-        penguinRig.head.quaternion.setFromAxisAngle(Z_AXIS, relHead);
-        penguinRig.leftFlipper.quaternion.setFromAxisAngle(Z_AXIS, Math.max(0.15, pose.leftArmAngle, pose.leftForearmAngle));
-        penguinRig.rightFlipper.quaternion.setFromAxisAngle(Z_AXIS, -Math.max(0.15, pose.rightArmAngle, pose.rightForearmAngle));
+        // 2D / HomeStage.kt path: qZ(torsoRoll) * qY(facingYawOffset)
+        qTorso.setFromAxisAngle(Z_AXIS, pose.torsoRoll);
+        qYaw.setFromAxisAngle(Y_AXIS, pose.facingYawOffset);
+        activeRoot.quaternion.copy(qTorso).multiply(qYaw);
+
+        const frontFactor = Math.cos(pose.facingYawOffset);
+        const relHead = Math.max(-0.45, Math.min(0.45, pose.headRoll - pose.torsoRoll)) * frontFactor;
+
+        if (activeModel === "rabbit") {
+          rotateRabbitBoneRigZ("Head", relHead);
+          const lUpD = pose.leftArmAngle - 0.736;
+          const lFoD = (pose.leftForearmAngle - 0.491) - lUpD;
+          rotateRabbitBoneRigZ("UpperArm.L", lUpD);
+          rotateRabbitBoneRigZ("Forearm.L", lFoD);
+
+          const rUpD = -(pose.rightArmAngle - 0.736);
+          const rFoD = -((pose.rightForearmAngle - 0.491) - (pose.rightArmAngle - 0.736));
+          rotateRabbitBoneRigZ("UpperArm.R", rUpD);
+          rotateRabbitBoneRigZ("Forearm.R", rFoD);
+
+          const lThD = pose.leftThighAngle - 0.04;
+          const lShD = (pose.leftShinAngle - 0.06) - lThD;
+          rotateRabbitBoneRigZ("Thigh.L", lThD);
+          rotateRabbitBoneRigZ("Shin.L", lShD);
+
+          const rThD = -(pose.rightThighAngle - 0.04);
+          const rShD = -((pose.rightShinAngle - 0.06) - (pose.rightThighAngle - 0.04));
+          rotateRabbitBoneRigZ("Thigh.R", rThD);
+          rotateRabbitBoneRigZ("Shin.R", rShD);
+        } else {
+          penguinRig.head.quaternion.setFromAxisAngle(Z_AXIS, relHead);
+          penguinRig.leftFlipper.quaternion.setFromAxisAngle(Z_AXIS, Math.max(0.15, pose.leftArmAngle, pose.leftForearmAngle));
+          penguinRig.rightFlipper.quaternion.setFromAxisAngle(Z_AXIS, -Math.max(0.15, pose.rightArmAngle, pose.rightForearmAngle));
+        }
       }
 
       if (chkArOverlay.checked) {
@@ -680,10 +833,128 @@
       }
     }
 
+    function deriveObsFrom3d(res) {
+      if (!res || !res.detected) return null;
+      const kp2d = res.kp2d;
+      const kp3d = res.kp3d;
+      const hipsValid = Boolean(res.hipsValid);
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const nose = kp2d[0], lEye = kp2d[1], rEye = kp2d[2], lEar = kp2d[3], rEar = kp2d[4];
+      const lSh3 = kp3d[5], rSh3 = kp3d[6], lHip3 = kp3d[11], rHip3 = kp3d[12];
+      const shMid3 = {
+        x: 0.5 * (lSh3.x + rSh3.x), y: 0.5 * (lSh3.y + rSh3.y), z: 0.5 * (lSh3.z + rSh3.z),
+      };
+      const hipMid3 = {
+        x: 0.5 * (lHip3.x + rHip3.x), y: 0.5 * (lHip3.y + rHip3.y), z: 0.5 * (lHip3.z + rHip3.z),
+      };
+
+      let torsoRoll = 0;
+      let torsoPitch = 0;
+      if (hipsValid && lSh3.c > 0.25 && rSh3.c > 0.25) {
+        const spX = shMid3.x - hipMid3.x;
+        const spY = Math.max(0.10, shMid3.y - hipMid3.y);
+        const spZ = shMid3.z - hipMid3.z;
+        torsoRoll = clamp(-Math.atan2(spX, spY), -0.50, 0.50);
+        const pitchDead = Math.sign(spZ) * Math.max(0, Math.abs(spZ) - 0.06);
+        torsoPitch = clamp(Math.atan2(pitchDead, spY), -0.35, 0.35);
+      } else if (lSh3.c > 0.25 && rSh3.c > 0.25 && Math.abs(kp2d[5].x - kp2d[6].x) > 10) {
+        const shSign = kp2d[5].x >= kp2d[6].x ? 1 : -1;
+        torsoRoll = clamp(Math.atan2((kp2d[6].y - kp2d[5].y) * shSign, Math.abs(kp2d[5].x - kp2d[6].x)), -0.50, 0.50);
+      }
+
+      let xSum = 0, zSum = 0, yW = 0;
+      if (lSh3.c > 0.25 && rSh3.c > 0.25) {
+        xSum += 0.75 * (lSh3.x - rSh3.x);
+        zSum += 0.75 * (lSh3.z - rSh3.z);
+        yW += 0.75;
+      }
+      if (hipsValid && lHip3.c > 0.25 && rHip3.c > 0.25) {
+        xSum += 0.25 * (lHip3.x - rHip3.x);
+        zSum += 0.25 * (lHip3.z - rHip3.z);
+        yW += 0.25;
+      }
+      let facingYawOffset = 0;
+      if (yW > 0) {
+        const xEff = xSum / yW;
+        const zAvg = zSum / yW;
+        const zDead = Math.sign(zAvg) * Math.max(0, Math.abs(zAvg) - 0.09);
+        facingYawOffset = Math.atan2(-zDead, xEff);
+      }
+      if (nose.c > 0.45 && lEye.c > 0.40 && rEye.c > 0.40 && Math.cos(facingYawOffset) < 0) {
+        facingYawOffset = Math.atan2(Math.sin(facingYawOffset), Math.abs(Math.cos(facingYawOffset)));
+      }
+
+      const cosYaw = Math.cos(facingYawOffset);
+      const frontDir = cosYaw >= 0 ? 1 : -1;
+      let headRoll = torsoRoll;
+      if (lEye.c > 0.35 && rEye.c > 0.35 && Math.abs(lEye.x - rEye.x) > 4) {
+        headRoll = Math.atan2((rEye.y - lEye.y) * frontDir, Math.abs(lEye.x - rEye.x));
+      } else if (lEar.c > 0.35 && rEar.c > 0.35 && Math.abs(lEar.x - rEar.x) > 6) {
+        headRoll = Math.atan2((rEar.y - lEar.y) * frontDir, Math.abs(lEar.x - rEar.x));
+      }
+      headRoll = clamp(headRoll, torsoRoll - 0.45, torsoRoll + 0.45);
+
+      let headYaw = 0;
+      let headPitch = 0;
+      const faceSpan = Math.max(18, (res.humanPxPerM || res.pxPerUnit || 200) * 0.14);
+      if (nose.c > 0.35 && (lEar.c > 0.25 || rEar.c > 0.25)) {
+        const earMidX = (lEar.c > 0.25 && rEar.c > 0.25) ? 0.5 * (lEar.x + rEar.x) : (lEar.c > 0.25 ? lEar.x : rEar.x);
+        const worldHeadYaw = clamp(((nose.x - earMidX) / faceSpan) * 0.70, -0.85, 0.85);
+        headYaw = clamp(worldHeadYaw - facingYawOffset, -0.55, 0.55);
+      }
+      if ((lEye.c > 0.25 || rEye.c > 0.25) && (lEar.c > 0.25 || rEar.c > 0.25)) {
+        const eyeMidY = (lEye.c > 0.25 && rEye.c > 0.25) ? 0.5 * (lEye.y + rEye.y) : (lEye.c > 0.25 ? lEye.y : rEye.y);
+        const earMidY = (lEar.c > 0.25 && rEar.c > 0.25) ? 0.5 * (lEar.y + rEar.y) : (lEar.c > 0.25 ? lEar.y : rEar.y);
+        headPitch = clamp(((eyeMidY - earMidY) / faceSpan) * 0.40, -0.22, 0.22);
+      }
+
+      const outL = cosYaw >= 0 ? 1 : -1, outR = -outL;
+      const armAng = (a, b, out, lo, hi, fb) => {
+        if (a.c <= 0.25 || b.c <= 0.25) return fb;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        if (Math.hypot(dx, dy) < 5) return fb;
+        let ang = Math.atan2(dx * out, dy) - torsoRoll * out;
+        if (ang < -2.1) ang += 2 * Math.PI;
+        return clamp(ang, lo, hi);
+      };
+      const legAng = (a, b, out, fb) => {
+        if (!hipsValid || a.c <= 0.25 || b.c <= 0.25) return fb;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        if (Math.hypot(dx, dy) < 6 || dy < 2) return fb;
+        return clamp(Math.atan2(dx * out, dy) - torsoRoll * out, -0.45, 1.35);
+      };
+
+      const lUp = armAng(kp2d[5], kp2d[7], outL, -0.35, 2.95, 0.45);
+      const rUp = armAng(kp2d[6], kp2d[8], outR, -0.35, 2.95, 0.45);
+      const lTh = legAng(kp2d[11], kp2d[13], outL, 0.04);
+      const rTh = legAng(kp2d[12], kp2d[14], outR, 0.04);
+
+      return {
+        score: res.score,
+        cx: res.anchor.cx, cy: res.anchor.cy, w: res.anchor.w, h: res.anchor.h,
+        bbox: res.bbox,
+        hipsValid,
+        torsoRoll, torsoPitch, headRoll, headYaw, headPitch, facingYawOffset,
+        leftArmAngle: lUp,
+        rightArmAngle: rUp,
+        leftForearmAngle: armAng(kp2d[7], kp2d[9], outL, -0.95, 2.95, lUp),
+        rightForearmAngle: armAng(kp2d[8], kp2d[10], outR, -0.95, 2.95, rUp),
+        leftThighAngle: lTh,
+        rightThighAngle: rTh,
+        leftShinAngle: legAng(kp2d[13], kp2d[15], outL, lTh),
+        rightShinAngle: legAng(kp2d[14], kp2d[16], outR, rTh),
+        kp3d,
+      };
+    }
+
     function confClass(c) {
       return c >= 0.35 ? "conf-ok" : (c >= 0.20 ? "conf-warn" : "conf-bad");
     }
-    function confColor(c) {
+    function confColor(c, z) {
+      if (typeof z === "number" && Number.isFinite(z)) {
+        if (z > 0.12) return "#f472b6";   // Closer to camera (+Z)
+        if (z < -0.12) return "#38bdf8";  // Further from camera (-Z)
+      }
       return c >= 0.35 ? "#22c55e" : (c >= 0.20 ? "#f59e0b" : "#ef4444");
     }
 
@@ -706,6 +977,15 @@
     function drawFrame2d(sourceEl, mirror, obs, kps, uv) {
       drawSquareCrop(ctx2d, sourceEl, 512, mirror);
 
+      if (obs && obs.bbox) {
+        const b = obs.bbox;
+        ctx2d.strokeStyle = "rgba(167, 139, 250, 0.85)";
+        ctx2d.lineWidth = 1.5;
+        ctx2d.setLineDash([4, 4]);
+        ctx2d.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1);
+        ctx2d.setLineDash([]);
+      }
+
       if (obs && obs.score > 0) {
         const x = obs.cx - obs.w * 0.5;
         const y = obs.cy - obs.h * 0.5;
@@ -721,22 +1001,25 @@
       }
 
       if (kps) {
-        ctx2d.lineWidth = 2;
+        const kp3d = obs?.kp3d;
+        ctx2d.lineWidth = 2.2;
         for (const [a, b] of SKELETON_EDGES) {
           const ka = kps[a], kb = kps[b];
           if (ka.c < 0.20 || kb.c < 0.20) continue;
-          ctx2d.strokeStyle = (ka.c >= 0.35 && kb.c >= 0.35) ? "#22c55e" : "#f59e0b";
+          const midZ = kp3d ? 0.5 * (kp3d[a].z + kp3d[b].z) : null;
+          ctx2d.strokeStyle = kp3d ? confColor(Math.min(ka.c, kb.c), midZ) : ((ka.c >= 0.35 && kb.c >= 0.35) ? "#22c55e" : "#f59e0b");
           ctx2d.beginPath();
           ctx2d.moveTo(ka.x, ka.y);
           ctx2d.lineTo(kb.x, kb.y);
           ctx2d.stroke();
         }
-        for (const kp of kps) {
-          ctx2d.fillStyle = confColor(kp.c);
+        kps.forEach((kp, idx) => {
+          const z = kp3d?.[idx]?.z;
+          ctx2d.fillStyle = confColor(kp.c, z);
           ctx2d.beginPath();
-          ctx2d.arc(kp.x, kp.y, 4, 0, Math.PI * 2);
+          ctx2d.arc(kp.x, kp.y, kp3d && Math.abs(z) > 0.15 ? 5 : 4, 0, Math.PI * 2);
           ctx2d.fill();
-        }
+        });
       }
 
       if (uv) {
@@ -754,14 +1037,19 @@
 
     function updateTelemetry(obs, kps) {
       const deg = (r) => `${(r * 180 / Math.PI).toFixed(0)}°`;
+      const cm = (m) => `${m >= 0 ? "+" : ""}${(m * 100).toFixed(0)}`;
       document.getElementById("mScore").textContent = obs ? obs.score.toFixed(2) : "—";
-      document.getElementById("mInfer").textContent = lastInferMs ? `${lastInferMs.toFixed(1)} ms` : "—";
+      document.getElementById("mInfer").textContent = lastInferMs
+        ? (engineMode === "3d" ? `${lastDetMs.toFixed(0)}+${lastPoseMs.toFixed(0)} ms` : `${lastInferMs.toFixed(1)} ms`)
+        : "—";
       document.getElementById("mFps").textContent = `${fpsCounter.value.toFixed(1)}`;
       document.getElementById("mYaw").textContent = obs ? deg(obs.facingYawOffset) : "—";
       document.getElementById("mTorso").textContent = obs ? deg(obs.torsoRoll) : "—";
       document.getElementById("mHead").textContent = obs ? deg(obs.headRoll) : "—";
       document.getElementById("mLeftArm").textContent = obs ? `${deg(obs.leftArmAngle)}/${deg(obs.leftForearmAngle)}` : "—";
       document.getElementById("mRightArm").textContent = obs ? `${deg(obs.rightArmAngle)}/${deg(obs.rightForearmAngle)}` : "—";
+      document.getElementById("mWristZ").textContent = obs?.kp3d ? `${cm(obs.kp3d[9].z)}/${cm(obs.kp3d[10].z)} cm` : "—";
+      document.getElementById("mAnkleZ").textContent = obs?.kp3d ? `${cm(obs.kp3d[15].z)}/${cm(obs.kp3d[16].z)} cm` : "—";
       document.getElementById("mLeftLeg").textContent = obs ? `${deg(obs.leftThighAngle)}/${deg(obs.leftShinAngle)}` : "—";
       document.getElementById("mRightLeg").textContent = obs ? `${deg(obs.rightThighAngle)}/${deg(obs.rightShinAngle)}` : "—";
 
@@ -770,9 +1058,11 @@
         tbody.innerHTML = '<tr><td colspan="3" style="color:var(--muted);">未检测到人体</td></tr>';
         return;
       }
+      const kp3d = obs?.kp3d;
       tbody.innerHTML = KP_NAMES.map(([idx, label]) => {
         const k = kps[idx];
-        return `<tr><td>${label}</td><td>${k.x.toFixed(0)}, ${k.y.toFixed(0)}</td><td class="${confClass(k.c)}">${k.c.toFixed(2)}</td></tr>`;
+        const zStr = kp3d ? ` / ${cm(kp3d[idx].z)}cm` : "";
+        return `<tr><td>${label}</td><td>${k.x.toFixed(0)}, ${k.y.toFixed(0)}${zStr}</td><td class="${confClass(k.c)}">${k.c.toFixed(2)}</td></tr>`;
       }).join("");
     }
 
@@ -782,41 +1072,63 @@
     }
 
     async function runInferenceStep() {
-      if (inferBusy || paused || !runOp1) return;
+      if (inferBusy || paused) return;
+      if (engineMode === "2d" && !runOp1) return;
       const src = currentSourceEl();
       if (!src) return;
       inferBusy = true;
       try {
         const mirror = sourceMode === "webcam" && chkMirror.checked;
-        drawSquareCrop(inferCtx, src, 320, mirror);
+        const targetSize = engineMode === "3d" ? 512 : 320;
+        if (inferCanvas.width !== targetSize || inferCanvas.height !== targetSize) {
+          inferCanvas.width = targetSize;
+          inferCanvas.height = targetSize;
+        }
+        drawSquareCrop(inferCtx, src, targetSize, mirror);
 
         const blob = await new Promise((resolve) => inferCanvas.toBlob(resolve, "image/jpeg", 0.85));
-        const res = await fetch("/api/infer", { method: "POST", body: blob });
-        if (!res.ok) throw new Error(await res.text());
-        lastInferMs = parseFloat(res.headers.get("X-Infer-Ms") || "0");
-        const buf = await res.arrayBuffer();
-        const yolo = new Float32Array(buf);
-        const uv = new Float32Array(48);
-        const detected = new Float32Array(128);
-        runOp1(yolo, uv, detected);
-
-        const score = detected[0];
-        let kps = null;
         let obs = null;
-        if (score >= 0.35) {
-          obs = {
-            score,
-            cx: detected[1], cy: detected[2], w: detected[3], h: detected[4],
-            torsoRoll: detected[5], headRoll: detected[6], facingYawOffset: detected[7],
-            leftArmAngle: detected[8], rightArmAngle: detected[9],
-            leftForearmAngle: detected[10], rightForearmAngle: detected[11],
-            leftThighAngle: detected[12], rightThighAngle: detected[13],
-            leftShinAngle: detected[14], rightShinAngle: detected[15],
-          };
-          kps = extractTopAnchorKps(yolo, score, obs.cx, obs.cy);
+        let kps = null;
+        let uv = null;
+
+        if (engineMode === "3d") {
+          const res = await fetch("/api/infer3d", { method: "POST", body: blob });
+          if (!res.ok) throw new Error(await res.text());
+          const data = await res.json();
+          lastDetMs = data.detMs || 0;
+          lastPoseMs = data.poseMs || 0;
+          lastInferMs = data.inferMs || 0;
+          if (data.detected) {
+            kps = data.kp2d;
+            obs = deriveObsFrom3d(data);
+          }
+        } else {
+          const res = await fetch("/api/infer", { method: "POST", body: blob });
+          if (!res.ok) throw new Error(await res.text());
+          lastInferMs = parseFloat(res.headers.get("X-Infer-Ms") || "0");
+          const buf = await res.arrayBuffer();
+          const yolo = new Float32Array(buf);
+          uv = new Float32Array(48);
+          const detected = new Float32Array(128);
+          runOp1(yolo, uv, detected);
+
+          const score = detected[0];
+          if (score >= 0.35) {
+            obs = {
+              score,
+              cx: detected[1], cy: detected[2], w: detected[3], h: detected[4],
+              torsoRoll: detected[5], headRoll: detected[6], facingYawOffset: detected[7],
+              leftArmAngle: detected[8], rightArmAngle: detected[9],
+              leftForearmAngle: detected[10], rightForearmAngle: detected[11],
+              leftThighAngle: detected[12], rightThighAngle: detected[13],
+              leftShinAngle: detected[14], rightShinAngle: detected[15],
+            };
+            kps = extractTopAnchorKps(yolo, score, obs.cx, obs.cy);
+          }
         }
+
         const activePose = updateSmoothed(obs);
-        lastObs = activePose ? { ...activePose, score: obs ? obs.score : 0 } : null;
+        lastObs = activePose ? { ...activePose, score: obs ? obs.score : 0, bbox: obs?.bbox } : null;
         drawFrame2d(src, mirror, obs, kps, uv);
         updateTelemetry(lastObs, kps);
 
@@ -827,7 +1139,9 @@
           fpsCounter.frames = 0;
           fpsCounter.lastAt = now;
         }
-        statusBar.textContent = obs ? `实时追踪中 (${lastInferMs.toFixed(0)} ms)` : "未检出人体";
+        statusBar.textContent = obs
+          ? `实时追踪中 (${engineMode === "3d" ? "RTMDet+RTMW3D" : "YOLOv8n"} · ${lastInferMs.toFixed(0)} ms)`
+          : "未检出人体";
       } catch (err) {
         statusBar.textContent = `错误: ${err.message}`;
       } finally {
