@@ -14,7 +14,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_spatial_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.BananaMRTheme"
+        android:theme="@style/Theme.NobodyHereTheme"
         tools:targetApi="31">
 
         <meta-data
@@ -24,7 +24,7 @@
         <activity
             android:name=".platform.LaunchActivity"
             android:exported="true"
-            android:theme="@style/Theme.BananaMRTheme">
+            android:theme="@style/Theme.NobodyHereTheme">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

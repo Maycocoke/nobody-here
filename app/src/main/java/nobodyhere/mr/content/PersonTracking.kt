@@ -200,7 +200,7 @@ internal suspend fun trackPeople(
             pose3dOutput = bundle.globalTensors["pose3d_result"],
         )
     }
-    Log.i("BananaMR", "people_pipeline_loaded max=$MAX_PEOPLE pose3d=${loaded.pose3d != null}")
+    Log.i("NobodyHere", "people_pipeline_loaded max=$MAX_PEOPLE pose3d=${loaded.pose3d != null}")
     status("正在寻找视野中的人")
     val tracker = PeopleTracker()
     var previousState: Pair<List<Int>, String>? = null
@@ -250,7 +250,7 @@ internal suspend fun trackPeople(
         }
         val state = ids to message
         if (state != previousState) {
-            Log.i("BananaMR", "people_readback count=${people.size} ids=${ids.joinToString(",")} infer_ms=$inferMs")
+            Log.i("NobodyHere", "people_readback count=${people.size} ids=${ids.joinToString(",")} infer_ms=$inferMs")
             status(message)
         }
         previousState = state

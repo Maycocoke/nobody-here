@@ -81,11 +81,11 @@ private suspend fun runDemo(
                 val candidates = selectYoloCandidates(flatOutput)
                 val targets = candidates.map { candidate ->
                     val target = fitYoloOnDemoPlane(candidate)
-                    Log.d("BananaMR", "cpu_person frame_ms=$timeMs score=${candidate.score} u=${candidate.cx} v=${candidate.cy}" +
+                    Log.d("NobodyHere", "cpu_person frame_ms=$timeMs score=${candidate.score} u=${candidate.cx} v=${candidate.cy}" +
                         " fitted=${target.fitted} sx=${target.scale.x} sy=${target.scale.y}")
                     target
                 }
-                Log.i("BananaMR", "cpu_media frame_ms=$timeMs count=${targets.size} u=${candidates.joinToString(",") { it.cx.toString() }}")
+                Log.i("NobodyHere", "cpu_media frame_ms=$timeMs count=${targets.size} u=${candidates.joinToString(",") { it.cx.toString() }}")
                 withContext(Dispatchers.Main) { publish(targets) }
             } finally {
                 if (square !== frame) square.recycle()

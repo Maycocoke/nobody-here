@@ -1,4 +1,4 @@
-# BananaMR 开发文档
+# NobodyHere 开发文档
 
 **代码基线：** v0.2.4 / `59be142` · **项目路径：** `/Users/bytedance/banana`
 
@@ -6,7 +6,7 @@
 
 **开发环境：** Kotlin / SpatialUI / PICO Spatial SDK 6.3.4、Android SDK 35、JDK 21、PICO CLI。
 
-**配套文档：** [产品需求文档](BananaMR-产品需求文档.md)
+**配套文档：** [产品需求文档](NobodyHere-产品需求文档.md)
 
 ## 1. 当前架构
 
@@ -53,7 +53,7 @@ pico-cli device list
 PICO_DEVICE='替换为头显序列号'
 pico-cli app install app/build/outputs/apk/debug/app-debug.apk --device "$PICO_DEVICE" --replace
 pico-cli app launch nobodyhere.mr --device "$PICO_DEVICE"
-adb -s "$PICO_DEVICE" logcat -v threadtime BananaMRDiag:I BananaMRVoice:I BananaMR:I AndroidRuntime:E '*:S' \
+adb -s "$PICO_DEVICE" logcat -v threadtime NobodyHereDiag:I NobodyHereVoice:I NobodyHere:I AndroidRuntime:E '*:S' \
   | tee BananaMR-v0.2.4-headset.log
 ```
 

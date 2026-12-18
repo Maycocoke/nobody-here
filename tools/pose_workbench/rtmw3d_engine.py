@@ -1,4 +1,4 @@
-"""RTMDet-nano + RTMW3D-L ONNX 3D pose inference engine for BananaMR workbench."""
+"""RTMDet-nano + RTMW3D-L ONNX 3D pose inference engine for NobodyHere workbench."""
 
 from __future__ import annotations
 

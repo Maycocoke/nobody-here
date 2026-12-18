@@ -1,10 +1,10 @@
-# BananaMR 产品需求文档
+# NobodyHere 产品需求文档
 
 **状态：** 需求基线，真人跟随待验证
 
 **当前版本：** v0.2.4 · **目标平台：** PICO Space Pro / PICO OS 6
 
-**配套文档：** [开发文档](BananaMR-开发文档.md)
+**配套文档：** [开发文档](NobodyHere-开发文档.md)
 
 ## 1. 产品目标
 

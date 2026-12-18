@@ -1,4 +1,4 @@
-"""Export a YOLOv8n-pose 320x320 TFLite model (17 COCO keypoints) for BananaMR.
+"""Export a YOLOv8n-pose 320x320 TFLite model (17 COCO keypoints) for NobodyHere.
 
 Usage:
     uv run --python 3.11 --with ultralytics --with "tensorflow==2.19.0" \

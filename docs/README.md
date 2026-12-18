@@ -1,7 +1,7 @@
-# BananaMR 文档索引
+# NobodyHere 文档索引
 
-- [产品需求文档](BananaMR-产品需求文档.md)
-- [开发文档](BananaMR-开发文档.md)
+- [产品需求文档](NobodyHere-产品需求文档.md)
+- [开发文档](NobodyHere-开发文档.md)
 - [当前真机测试指引](headset-test.md)
 - [功能差距与迭代顺序](product-gap.md)
 - [历版真机测试指引](archive/)

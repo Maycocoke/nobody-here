@@ -161,7 +161,7 @@ internal suspend fun playBananaVoice(context: Context, source: String) = withCon
         suspendCancellableCoroutine<Unit> { done ->
             player.setVolume(.72f, .72f)
             player.setOnCompletionListener {
-                Log.i("BananaMRVoice", "playback_complete source=$source")
+                Log.i("NobodyHereVoice", "playback_complete source=$source")
                 if (done.isActive) done.resume(Unit)
             }
             player.setOnErrorListener { _, what, extra ->
@@ -169,7 +169,7 @@ internal suspend fun playBananaVoice(context: Context, source: String) = withCon
                 true
             }
             player.start()
-            Log.i("BananaMRVoice", "playback_started source=$source")
+            Log.i("NobodyHereVoice", "playback_started source=$source")
         }
     } finally {
         player.release()
@@ -235,7 +235,7 @@ internal suspend fun listenForBananaVoice(context: Context, listening: (Boolean)
 
             var isSpeaking = false
             withContext(Dispatchers.Main) { listening(true) }
-            Log.i("BananaMRVoice", "streaming_voice_started aec=${aec?.enabled == true}")
+            Log.i("NobodyHereVoice", "streaming_voice_started aec=${aec?.enabled == true}")
 
             while (true) {
                 currentCoroutineContext().ensureActive()
@@ -263,6 +263,6 @@ internal suspend fun listenForBananaVoice(context: Context, listening: (Boolean)
                 if (microphone.recordingState == AudioRecord.RECORDSTATE_RECORDING) microphone.stop()
                 microphone.release()
             }
-            Log.i("BananaMRVoice", "microphone_released")
+            Log.i("NobodyHereVoice", "microphone_released")
         }
     }

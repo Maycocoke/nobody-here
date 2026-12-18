@@ -1,4 +1,4 @@
-"""Export a single-class (COCO person) YOLOv8n 320x320 TFLite model for BananaMR.
+"""Export a single-class (COCO person) YOLOv8n 320x320 TFLite model for NobodyHere.
 
 Usage:
     uv run --python 3.11 --with ultralytics --with "tensorflow==2.19.0" \

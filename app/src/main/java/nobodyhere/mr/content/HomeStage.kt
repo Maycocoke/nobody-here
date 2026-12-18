@@ -73,7 +73,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val DIAGNOSTIC_TAG = "BananaMRDiag"
+private const val DIAGNOSTIC_TAG = "NobodyHereDiag"
 private const val SPATIAL_DATA_PERMISSION = "com.picovr.permission.SPATIAL_DATA"
 
 internal object BananaAppState {
@@ -119,7 +119,7 @@ fun BananaSpatialStage() {
             !spatialGranted -> "请在应用权限中允许空间数据"
             else -> null
         }
-        Log.i("BananaMR", "tracking_permissions camera=$cameraGranted spatial_data=$spatialGranted")
+        Log.i("NobodyHere", "tracking_permissions camera=$cameraGranted spatial_data=$spatialGranted")
     }
 
     fun requestOrEnableTracking() {
@@ -143,7 +143,7 @@ fun BananaSpatialStage() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.w("BananaMR", "close_stage_failed", error)
+                Log.w("NobodyHere", "close_stage_failed", error)
             }
             context.findActivity()?.finishAffinity()
         }
@@ -181,7 +181,7 @@ fun BananaSpatialStage() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.e("BananaMR", "SpatialML unavailable", error)
+                Log.e("NobodyHere", "SpatialML unavailable", error)
                 BananaAppState.liveFrame = null
                 BananaAppState.tracking = false
                 BananaAppState.statusMessage = if (!hasPermission(SPATIAL_DATA_PERMISSION)) {
@@ -247,7 +247,7 @@ fun BananaSpatialStage() {
             }
             hmdProvider.addListener(listener)
             val startResult = hmdProvider.start()
-            Log.i("BananaMR", "hmd_tracking_started result=$startResult")
+            Log.i("NobodyHere", "hmd_tracking_started result=$startResult")
             onDispose {
                 hmdProvider.removeListener(listener)
                 hmdProvider.stop()
@@ -461,11 +461,11 @@ fun BananaSpatialStage() {
             try {
                 val pool = List(MAX_PEOPLE) { loadModelSlot(ReplacementModel.RABBIT, worldRoot, occlusionDrawGroup) }
                 rabbitPool = pool
-                Log.i("BananaMR", "rabbit_models_loaded slots=$MAX_PEOPLE")
+                Log.i("NobodyHere", "rabbit_models_loaded slots=$MAX_PEOPLE")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.e("BananaMR", "rabbit_model_failed", error)
+                Log.e("NobodyHere", "rabbit_model_failed", error)
                 BananaAppState.statusMessage = "3D 模型加载失败"
             }
         },

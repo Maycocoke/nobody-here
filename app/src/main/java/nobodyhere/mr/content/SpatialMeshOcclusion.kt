@@ -155,15 +155,15 @@ internal class SpatialMeshOcclusionController(
                         upsertAnchor(anchor, force = true, onCountChanged = onCountChanged)
                     }
                 }
-                Log.i("BananaMR", "spatial_mesh_occlusion_started initial=${initial.size} active=${entityMap.size}")
+                Log.i("NobodyHere", "spatial_mesh_occlusion_started initial=${initial.size} active=${entityMap.size}")
             } else {
-                Log.w("BananaMR", "spatial_mesh_occlusion_state=${MeshTrackingManager.state}")
+                Log.w("NobodyHere", "spatial_mesh_occlusion_state=${MeshTrackingManager.state}")
             }
             collector.join()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            Log.w("BananaMR", "spatial_mesh_occlusion_unavailable", error)
+            Log.w("NobodyHere", "spatial_mesh_occlusion_unavailable", error)
         } finally {
             withContext(NonCancellable + Dispatchers.Main.immediate) {
                 collector.cancelAndJoin()
@@ -171,7 +171,7 @@ internal class SpatialMeshOcclusionController(
                 try {
                     MeshTrackingManager.stop()
                 } catch (error: Exception) {
-                    Log.w("BananaMR", "spatial_mesh_stop_failed", error)
+                    Log.w("NobodyHere", "spatial_mesh_stop_failed", error)
                 }
             }
         }
@@ -252,7 +252,7 @@ internal class SpatialMeshOcclusionController(
                 )
             }
         } catch (error: Exception) {
-            Log.w("BananaMR", "spatial_mesh_build_failed uuid=${anchor.anchorUUID}", error)
+            Log.w("NobodyHere", "spatial_mesh_build_failed uuid=${anchor.anchorUUID}", error)
             null
         }
     }

@@ -1,4 +1,4 @@
-"""RTMDet-nano + MediaPipe BlazePose 3D full (.tflite) engine for BananaMR workbench."""
+"""RTMDet-nano + MediaPipe BlazePose 3D full (.tflite) engine for NobodyHere workbench."""
 
 from __future__ import annotations
 

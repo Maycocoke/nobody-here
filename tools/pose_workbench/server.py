@@ -1,4 +1,4 @@
-"""Local LiteRT inference and asset server for the BananaMR 3D pose workbench."""
+"""Local LiteRT inference and asset server for the NobodyHere 3D pose workbench."""
 
 from __future__ import annotations
 
@@ -183,7 +183,7 @@ def make_handler(engine2d: PoseEngine, engine3d: Rtmw3dEngine, blaze3d: BlazePos
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="BananaMR desktop 3D pose workbench server")
+    parser = argparse.ArgumentParser(description="NobodyHere desktop 3D pose workbench server")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     args = parser.parse_args()
 
@@ -191,7 +191,7 @@ def main() -> None:
     engine3d = Rtmw3dEngine()
     blaze3d = BlazePose3dEngine()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine2d, engine3d, blaze3d))
-    print(f"BananaMR pose workbench listening on http://127.0.0.1:{args.port}")
+    print(f"NobodyHere pose workbench listening on http://127.0.0.1:{args.port}")
     server.serve_forever()
 
 

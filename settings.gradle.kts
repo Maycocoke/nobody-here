@@ -27,6 +27,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "BananaMR"
+rootProject.name = "NobodyHere"
 
 include(":app")
