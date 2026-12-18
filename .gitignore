@@ -44,3 +44,4 @@ tools/pose_workbench/.models/
 
 # Pulled device screen recordings
 recordings/
+.vibelab/
