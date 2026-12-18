@@ -10,7 +10,11 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val HOLD_MS = 80L
+private const val AVATAR_HOLD_MS = 320L
 private const val EXPIRE_MS = 600L
+private const val DEPTH_JUMP_METERS = 0.35f
+private const val DEPTH_CONFIRMATION_FRAMES = 3
+private const val DEPTH_CONFIRMATION_RADIUS = 0.22f
 
 internal data class TrackedPerson(
     val id: Int,
@@ -78,7 +82,7 @@ internal class PeopleTracker {
         private val jointX = Array(Pose3DReadback.JOINT_COUNT) { OneEuroFilter(2.5f, 4.5f) }
         private val jointY = Array(Pose3DReadback.JOINT_COUNT) { OneEuroFilter(2.5f, 4.5f) }
         private val jointZ = Array(Pose3DReadback.JOINT_COUNT) { OneEuroFilter(1.5f, 2.0f) }
-        private var pose3dActive = false
+        private var lastPose3d = initial.pose3d
 
         init {
             reset(initial)
@@ -94,10 +98,9 @@ internal class PeopleTracker {
                 jointY[k].reset(j.y)
                 jointZ[k].reset(j.z)
             }
-            pose3dActive = true
         }
 
-        fun reset(pose: PersonPose) {
+        private fun reset(pose: PersonPose) {
             torsoRoll.reset(pose.torsoRoll)
             headRoll.reset(pose.headRoll)
             yawSin.reset(sin(pose.facingYawOffset))
@@ -112,38 +115,34 @@ internal class PeopleTracker {
             rightShin.reset(pose.rightShinAngle)
             if (pose.pose3d != null) {
                 resetPose3d(pose.pose3d)
-            } else {
-                pose3dActive = false
             }
         }
 
         fun filter(target: PersonPose, dt: Float): PersonPose {
             val ys = yawSin.filter(sin(target.facingYawOffset), dt)
             val yc = yawCos.filter(cos(target.facingYawOffset), dt)
+            val previous3d = lastPose3d
             val filtered3d = target.pose3d?.let { p3d ->
-                if (!pose3dActive) {
+                if (previous3d == null) {
                     resetPose3d(p3d)
                     p3d
                 } else {
                     Pose3D(
                         joints = List(Pose3DReadback.JOINT_COUNT) { k ->
                             val j = p3d.joints[k]
-                            Joint3D(
-                                x = jointX[k].filter(j.x, dt),
-                                y = jointY[k].filter(j.y, dt),
-                                z = jointZ[k].filter(j.z, dt),
-                                confidence = j.confidence,
-                            )
+                            if (j.confidence >= 0.25f) {
+                                Joint3D(jointX[k].filter(j.x, dt), jointY[k].filter(j.y, dt), jointZ[k].filter(j.z, dt), j.confidence)
+                            } else {
+                                previous3d.joints[k].copy(confidence = j.confidence)
+                            }
                         },
                         torsoPitch = torsoPitch3d.filter(p3d.torsoPitch, dt),
                         headYaw = headYaw3d.filter(p3d.headYaw, dt),
                         headPitch = headPitch3d.filter(p3d.headPitch, dt),
                     )
                 }
-            } ?: run {
-                pose3dActive = false
-                null
-            }
+            } ?: previous3d
+            lastPose3d = filtered3d
             return PersonPose(
                 torsoRoll = torsoRoll.filter(target.torsoRoll, dt),
                 headRoll = headRoll.filter(target.headRoll, dt),
@@ -172,9 +171,11 @@ internal class PeopleTracker {
         val poseFilter: PoseFilterBank,
         var velocity: Vector3,
         var lastSeenMs: Long,
+        var pendingDepth: DepthConfirmation? = null,
     )
 
-    private data class PairCandidate(val trackIdx: Int, val obsIdx: Int, val effectiveCost: Float)
+    private data class DepthConfirmation(val position: Vector3, val frames: Int)
+    private data class PairCandidate(val trackIdx: Int, val obsIdx: Int, val effectiveCost: Float, val depthJump: Boolean)
 
     private val tracks = mutableListOf<Track>()
     private var nextId = 1
@@ -235,29 +236,34 @@ internal class PeopleTracker {
                         val radial = d.x * rx + d.y * ry + d.z * rz
                         val perpSq = (distanceSq - radial * radial).coerceAtLeast(0f)
                         if (distanceSq <= 0.85f * 0.85f || (abs(radial) <= 1.10f && perpSq <= 0.30f * 0.30f)) {
-                            add(PairCandidate(i, j, perpSq + 0.25f * radial * radial))
+                            add(PairCandidate(i, j, perpSq + 0.25f * radial * radial, abs(radial) > DEPTH_JUMP_METERS))
                         }
                     } else if (distanceSq <= 0.85f * 0.85f) {
-                        add(PairCandidate(i, j, distanceSq))
+                        add(PairCandidate(i, j, distanceSq, false))
                     }
                 }
             }
-        }.sortedBy { it.effectiveCost }
+        }.sortedWith(compareBy<PairCandidate> { it.depthJump }.thenBy { it.effectiveCost })
 
-        val trackMatched = IntArray(tracks.size) { -1 }
+        val trackMatched = arrayOfNulls<PairCandidate>(tracks.size)
         val obsPaired = BooleanArray(observations.size)
         for (pair in candidates) {
-            if (trackMatched[pair.trackIdx] >= 0 || obsPaired[pair.obsIdx]) continue
-            trackMatched[pair.trackIdx] = pair.obsIdx
+            if (trackMatched[pair.trackIdx] != null || obsPaired[pair.obsIdx]) continue
+            trackMatched[pair.trackIdx] = pair
             obsPaired[pair.obsIdx] = true
         }
 
         val seen = mutableListOf<Track>()
         for (i in tracks.indices) {
-            val j = trackMatched[i]
+            val match = trackMatched[i]
             val track = tracks[i]
-            if (j < 0) {
-                if (nowMs - track.lastSeenMs <= HOLD_MS) {
+            if (match == null) {
+                track.pendingDepth = null
+                val age = nowMs - track.lastSeenMs
+                if (track.displayPose.pose3d != null && age <= AVATAR_HOLD_MS) {
+                    // Keep the last rendered 3D pose and position during a brief depth or detection dropout.
+                    seen.add(track)
+                } else if (age <= HOLD_MS) {
                     val occludedByObs = observations.any { obs ->
                         val dx = obs.position.x - track.display.x
                         val dz = obs.position.z - track.display.z
@@ -270,41 +276,57 @@ internal class PeopleTracker {
                 }
                 continue
             }
-            val obs = observations[j]
+            val obs = observations[match.obsIdx]
             val next = obs.position
+            if (match.depthJump) {
+                val previous = track.pendingDepth
+                val frames = previous?.let {
+                    val delta = next - it.position
+                    val distanceSquared = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z
+                    if (distanceSquared <= DEPTH_CONFIRMATION_RADIUS * DEPTH_CONFIRMATION_RADIUS) it.frames + 1 else 1
+                } ?: 1
+                if (frames < DEPTH_CONFIRMATION_FRAMES) {
+                    track.pendingDepth = DepthConfirmation(next, frames)
+                    track.velocity = Vector3.ZERO
+                    seen.add(track)
+                    continue
+                }
+            }
+            track.pendingDepth = null
             val seconds = ((nowMs - track.lastSeenMs) / 1000f).coerceIn(0.033f, 0.45f)
             val rawVelocity = (next - track.observed) * (1f / seconds)
             val speedSq = rawVelocity.x * rawVelocity.x + rawVelocity.y * rawVelocity.y + rawVelocity.z * rawVelocity.z
             val velocity = if (speedSq > 9f) rawVelocity * (3f / sqrt(speedSq)) else rawVelocity
-            track.velocity = track.velocity * 0.35f + velocity * 0.65f
-            val snap = nowMs - track.lastSeenMs > 200
-            if (snap) {
-                track.display = next
-                track.displayScale = obs.scale
-                track.displayPose = obs.pose
-                track.poseFilter.reset(obs.pose)
+            track.velocity = if (match.depthJump || nowMs - track.lastSeenMs > 200) {
+                Vector3.ZERO
             } else {
-                val diff = next - track.display
-                val disp = sqrt(diff.x * diff.x + diff.y * diff.y + diff.z * diff.z)
-                val velSpeed = sqrt(
-                    track.velocity.x * track.velocity.x +
-                        track.velocity.y * track.velocity.y +
-                        track.velocity.z * track.velocity.z,
-                )
-                // Suppress jitter when stationary while reacting promptly to real motion.
-                val dispAlpha = ((disp - 0.025f) / 0.12f).coerceIn(0f, 1f) * 0.47f + 0.48f
-                val speedAlpha = ((velSpeed - 0.25f) / 0.45f).coerceIn(0f, 1f) * 0.44f + 0.48f
-                val alpha = maxOf(dispAlpha, speedAlpha)
-                track.display = track.display * (1f - alpha) + next * alpha
-                val limitedScale = Vector3(
-                    obs.scale.x.coerceIn(track.displayScale.x * 0.88f, track.displayScale.x * 1.12f),
-                    obs.scale.y.coerceIn(track.displayScale.y * 0.88f, track.displayScale.y * 1.12f),
-                    obs.scale.z.coerceIn(track.displayScale.z * 0.88f, track.displayScale.z * 1.12f),
-                )
-                track.displayScale = track.displayScale * 0.70f + limitedScale * 0.30f
-                val poseDt = ((nowMs - track.lastSeenMs) / 1000f).coerceIn(1f / 120f, 0.25f)
-                track.displayPose = track.poseFilter.filter(obs.pose, poseDt)
+                track.velocity * 0.35f + velocity * 0.65f
             }
+            val diff = next - track.display
+            val disp = sqrt(diff.x * diff.x + diff.y * diff.y + diff.z * diff.z)
+            val velSpeed = sqrt(
+                track.velocity.x * track.velocity.x +
+                    track.velocity.y * track.velocity.y +
+                    track.velocity.z * track.velocity.z,
+            )
+            // Suppress jitter when stationary while reacting promptly to real motion.
+            val dispAlpha = ((disp - 0.025f) / 0.12f).coerceIn(0f, 1f) * 0.47f + 0.48f
+            val speedAlpha = ((velSpeed - 0.25f) / 0.45f).coerceIn(0f, 1f) * 0.44f + 0.48f
+            val alpha = minOf(maxOf(dispAlpha, speedAlpha), 0.16f / disp.coerceAtLeast(0.16f))
+            track.display = track.display * (1f - alpha) + next * alpha
+            val scaleTarget = if (track.displayPose.pose3d != null && obs.pose.pose3d?.rabbitTorsoScale() == null) {
+                track.displayScale
+            } else {
+                obs.scale
+            }
+            val limitedScale = Vector3(
+                scaleTarget.x.coerceIn(track.displayScale.x * 0.88f, track.displayScale.x * 1.12f),
+                scaleTarget.y.coerceIn(track.displayScale.y * 0.88f, track.displayScale.y * 1.12f),
+                scaleTarget.z.coerceIn(track.displayScale.z * 0.88f, track.displayScale.z * 1.12f),
+            )
+            track.displayScale = track.displayScale * 0.70f + limitedScale * 0.30f
+            val poseDt = ((nowMs - track.lastSeenMs) / 1000f).coerceIn(1f / 120f, 0.25f)
+            track.displayPose = track.poseFilter.filter(obs.pose, poseDt)
             track.displayRotation = obs.rotation
             track.observed = next
             track.lastSeenMs = nowMs

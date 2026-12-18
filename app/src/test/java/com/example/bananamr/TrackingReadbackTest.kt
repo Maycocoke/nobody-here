@@ -130,12 +130,32 @@ class TrackingReadbackTest {
         payload[TrackingReadback.VALUE_COUNT - 1] = 1f
 
         val obs = TrackingReadback.decode(payload, ReplacementModel.RABBIT).observations.single()
-        val sy = 1.80f * 1.22f / 1.80f
+        val sy = 1.20f
         assertEquals(sy * 1.12f, obs.scale.x, 0.001f)
         assertEquals(sy, obs.scale.y, 0.001f)
         assertEquals(sy * 1.08f, obs.scale.z, 0.001f)
         assertEquals(0.10f, obs.position.y, 0.001f)
         assertEquals(-1.98f, obs.position.z, 0.001f)
+    }
+
+    @Test
+    fun scalesRabbitFromMetricShouldersAndHipsDespiteOversizedDetectionBox() {
+        val payload = FloatArray(TrackingReadback.VALUE_COUNT)
+        payload[0] = 0.90f
+        payload[3] = -3f
+        payload[4] = 2f
+        payload[5] = 4f
+        payload[TrackingReadback.VALUE_COUNT - 2] = 1f
+        payload[TrackingReadback.VALUE_COUNT - 1] = 1f
+        val joints = MutableList(Pose3DReadback.JOINT_COUNT) { Joint3D(0f, 0f, 0f, 0f) }
+        joints[1] = Joint3D(0.2f, 0.50f, 0f, 0.9f)
+        joints[2] = Joint3D(-0.2f, 0.50f, 0f, 0.9f)
+        joints[7] = Joint3D(0.1f, 0f, 0f, 0.9f)
+        joints[8] = Joint3D(-0.1f, 0f, 0f, 0.9f)
+
+        val observation = TrackingReadback.decode(payload, ReplacementModel.RABBIT, 0 to Pose3D(joints))
+            .observations.single()
+        assertEquals(0.50f / 0.623f, observation.scale.y, 0.001f)
     }
 
     @Test

@@ -2,6 +2,8 @@ package com.example.bananamr
 
 import com.example.bananamr.content.filterNonHumanTriangleIndices
 import com.example.bananamr.content.hasHumanSemantics
+import com.example.bananamr.content.meshIntersectsPanelSightline
+import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.sense.base.SemanticLabelType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,6 +11,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpatialMeshOcclusionTest {
+    @Test
+    fun protectsPanelFromMeshesInFrontOfItAndKeepsMeshesBesideOrBehindIt() {
+        val extent = Vector3(.10f, .10f, .10f)
+        val eye = Vector3(0f, 0f, 1f)
+        val panel = Vector3(0f, 0f, -.4f)
+        assertTrue(meshIntersectsPanelSightline(eye, panel, extent, .15f))
+        assertFalse(meshIntersectsPanelSightline(eye + Vector3(.5f, 0f, 0f), panel + Vector3(.5f, 0f, 0f), extent, .15f))
+        assertFalse(meshIntersectsPanelSightline(eye + Vector3(0f, 0f, 1f), panel + Vector3(0f, 0f, 1f), extent, .15f))
+    }
+
     @Test
     fun filtersOutHumanTrianglesAndPreservesStaticEnvironmentTriangles() {
         val semantics = listOf(

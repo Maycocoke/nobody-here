@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -62,6 +63,8 @@ import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
+import com.pico.spatial.ui.platform.LengthUnit
+import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import java.util.Locale
 import kotlin.math.hypot
@@ -258,13 +261,23 @@ fun BananaSpatialStage() {
         contentColor = Color(0xFF1A1400),
     )
     val defaultColors = ButtonDefaults.buttonColors()
+    var hudHalfDiagonal by remember { mutableStateOf(0f) }
 
     val floatingHud = attachmentPanelComponent {
         PicoTheme {
+            val lengthConverter = LocalPhysicalLengthConverter.current
+            val measureHud = Modifier.onSizeChanged { size ->
+                with(lengthConverter) {
+                    val width = dpToLength(size.width.toDp(), LengthUnit.Meters)
+                    val height = dpToLength(size.height.toDp(), LengthUnit.Meters)
+                    hudHalfDiagonal = hypot(width, height) * 0.5f
+                }
+            }
             val active = BananaAppState.tracking
             val dotColor = if (active) Color(0xFF4ADE80) else Color(0xFF9CA3AF)
             if (!BananaAppState.menuOpen) {
                 Button(
+                    modifier = measureHud,
                     onClick = { BananaAppState.menuOpen = true },
                     size = ButtonDefaults.buttonSize(width = 188.dp, height = 60.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -292,6 +305,7 @@ fun BananaSpatialStage() {
                 Column(
                     modifier = Modifier
                         .width(336.dp)
+                        .then(measureHud)
                         .background(
                             color = Color(0xE8161820),
                             shape = RoundedCornerShape(24.dp),
@@ -506,6 +520,7 @@ fun BananaSpatialStage() {
                         }
                     }
                     hudPos = nextPos
+                    occlusionController.keepPanelVisible(headPose.position, nextPos, hudHalfDiagonal)
                     hudEntity.components.get<TransformComponent>()?.apply {
                         setPosition(worldRoot.convertPositionFrom(nextPos, null))
                         setQuaternion(worldRoot.convertRotationFrom(yawFacingHead(nextPos, headPose.position), null))
@@ -524,9 +539,10 @@ fun BananaSpatialStage() {
             }
             rabbitPool.forEachIndexed { slot, modelSlot ->
                 val live = if (tracking) livePeople?.firstOrNull { it.slot == slot } else null
-                val position = live?.position
-                if (live != null && position != null) {
-                    val pose = live.pose
+                val pose3d = live?.pose?.pose3d
+                val applyPose = modelSlot.applyPose
+                if (live != null && pose3d != null && applyPose != null) {
+                    val position = live.position
                     val vx = live.velocity.x
                     val vy = live.velocity.y
                     val vz = live.velocity.z
@@ -537,13 +553,7 @@ fun BananaSpatialStage() {
                     } else {
                         position
                     }
-                    val torsoOnlyRot = quatMultiply(
-                        quatFromAxisZ(pose.torsoRoll),
-                        quatMultiply(
-                            quatFromAxisY(pose.facingYawOffset),
-                            quatFromAxisX(pose.pose3d?.torsoPitch ?: 0f),
-                        ),
-                    )
+                    val torsoOnlyRot = applyPose(live, pose3d)
                     modelSlot.root.components.get<TransformComponent>()?.apply {
                         val fullRot = quatMultiply(live.rotation, torsoOnlyRot)
                         setPosition(worldRoot.convertPositionFrom(renderPos, null))
@@ -551,10 +561,10 @@ fun BananaSpatialStage() {
                         setScaleVector(live.scale)
                     }
                     modelSlot.root.enabled = true
-                    modelSlot.applyPose?.invoke(pose, torsoOnlyRot)
                     enabledCount++
                 } else {
                     modelSlot.root.enabled = false
+                    if (!tracking || liveFrame == null) modelSlot.resetPose?.invoke()
                 }
             }
             BananaAppState.enabledModels = enabledCount
@@ -585,40 +595,23 @@ private class RabbitRig private constructor(
     private val parentWorldRot: Map<String, Quat>,
     private val bindWorldRot: Map<String, Quat>,
 ) {
-    private val dirCache = mutableMapOf<String, Pair<Vector3, Long>>()
+    private var activeTrackId: Int? = null
+    private val jointRotations = mutableMapOf<String, Quat>()
+    private var torsoRotation = Quat.identity()
 
-    fun applyPose(pose: PersonPose, torsoOnlyRot: Quat = Quat.identity()) {
-        val pose3d = pose.pose3d
-        if (pose3d != null && pose3d.joints.size >= Pose3DReadback.JOINT_COUNT) {
-            applyPose3D(pose, pose3d, torsoOnlyRot)
-            return
-        }
-        val frontFactor = kotlin.math.cos(pose.facingYawOffset)
-        val relHead = (pose.headRoll - pose.torsoRoll).coerceIn(-0.45f, 0.45f) * frontFactor
-        rotateBoneAroundRigZ("Head", relHead)
-
-        val lUpperDelta = pose.leftArmAngle - 0.736f
-        val lForeDelta = (pose.leftForearmAngle - 0.491f) - lUpperDelta
-        rotateBoneAroundRigZ("UpperArm.L", lUpperDelta)
-        rotateBoneAroundRigZ("Forearm.L", lForeDelta)
-
-        val rUpperDelta = -(pose.rightArmAngle - 0.736f)
-        val rForeDelta = -((pose.rightForearmAngle - 0.491f) - (pose.rightArmAngle - 0.736f))
-        rotateBoneAroundRigZ("UpperArm.R", rUpperDelta)
-        rotateBoneAroundRigZ("Forearm.R", rForeDelta)
-
-        val lThighDelta = pose.leftThighAngle - 0.04f
-        val lShinDelta = (pose.leftShinAngle - 0.06f) - lThighDelta
-        rotateBoneAroundRigZ("Thigh.L", lThighDelta)
-        rotateBoneAroundRigZ("Shin.L", lShinDelta)
-
-        val rThighDelta = -(pose.rightThighAngle - 0.04f)
-        val rShinDelta = -((pose.rightShinAngle - 0.06f) - (pose.rightThighAngle - 0.04f))
-        rotateBoneAroundRigZ("Thigh.R", rThighDelta)
-        rotateBoneAroundRigZ("Shin.R", rShinDelta)
+    fun reset() {
+        activeTrackId = null
+        jointRotations.clear()
+        torsoRotation = Quat.identity()
     }
 
-    private fun applyPose3D(pose: PersonPose, pose3d: Pose3D, torsoOnlyRot: Quat) {
+    fun applyPose(person: TrackedPerson, pose3d: Pose3D): Quat {
+        if (activeTrackId != person.id) {
+            reset()
+            activeTrackId = person.id
+        }
+        val torsoOnlyRot = pose3d.torsoRotation() ?: torsoRotation
+        torsoRotation = torsoOnlyRot
         val curWorld = mutableMapOf<String, Quat>()
         for (base in listOf("Hips", "Spine", "Chest", "Neck")) {
             val key = normJoint(base)
@@ -630,15 +623,13 @@ private class RabbitRig private constructor(
         val actualHead = actualJointName[headKey]
         val headBind = restRot[headKey]
         if (actualHead != null && headBind != null) {
-            val frontFactor = kotlin.math.cos(pose.facingYawOffset)
-            val relHeadRoll = (pose.headRoll - pose.torsoRoll).coerceIn(-0.45f, 0.45f) * frontFactor
-            val rRig = quatMultiply(
-                quatFromAxisY(pose3d.headYaw),
-                quatMultiply(quatFromAxisZ(relHeadRoll), quatFromAxisX(pose3d.headPitch)),
-            )
-            val pWorld = parentWorldRot[headKey] ?: Quat.identity()
-            val localDelta = quatMultiply(quatConjugate(pWorld), quatMultiply(rRig, pWorld))
-            skeletonPose.setJointRotation(actualHead, quatMultiply(localDelta, headBind))
+            if ((0..2).all { pose3d.joints[it].confidence >= 0.25f }) {
+                val rRig = quatMultiply(quatFromAxisY(pose3d.headYaw), quatFromAxisX(pose3d.headPitch))
+                val pWorld = parentWorldRot[headKey] ?: Quat.identity()
+                val localDelta = quatMultiply(quatConjugate(pWorld), quatMultiply(rRig, pWorld))
+                jointRotations[headKey] = quatMultiply(localDelta, headBind)
+            }
+            skeletonPose.setJointRotation(actualHead, jointRotations[headKey] ?: headBind)
         }
 
         val poleElbowL = normalizeVec(rotateVector(torsoOnlyRot, Vector3(0.35f, -0.25f, -0.90f)))
@@ -646,15 +637,14 @@ private class RabbitRig private constructor(
         val poleKneeL = normalizeVec(rotateVector(torsoOnlyRot, Vector3(0.15f, 0f, 1f)))
         val poleKneeR = normalizeVec(rotateVector(torsoOnlyRot, Vector3(-0.15f, 0f, 1f)))
 
-        val nowMs = SystemClock.elapsedRealtime()
         val joints = pose3d.joints
         val lArm = solve2BoneIk(joints, 1, 3, 5, 0.313f, 0.260f, 0.28f, 0.25f, poleElbowL)
-        aimBone3D("UpperArm.L", "Chest", lArm.upperDir, curWorld, nowMs)
-        aimBone3D("Forearm.L", "UpperArm.L", lArm.lowerDir, curWorld, nowMs)
+        aimBone3D("UpperArm.L", "Chest", lArm.upperDir, curWorld)
+        aimBone3D("Forearm.L", "UpperArm.L", lArm.lowerDir, curWorld)
 
         val rArm = solve2BoneIk(joints, 2, 4, 6, 0.313f, 0.260f, 0.28f, 0.25f, poleElbowR)
-        aimBone3D("UpperArm.R", "Chest", rArm.upperDir, curWorld, nowMs)
-        aimBone3D("Forearm.R", "UpperArm.R", rArm.lowerDir, curWorld, nowMs)
+        aimBone3D("UpperArm.R", "Chest", rArm.upperDir, curWorld)
+        aimBone3D("Forearm.R", "UpperArm.R", rArm.lowerDir, curWorld)
 
         val hipsValid = joints[7].confidence >= 0.25f || joints[8].confidence >= 0.25f
         val anklesValid = joints[11].confidence >= 0.25f || joints[12].confidence >= 0.25f
@@ -664,16 +654,17 @@ private class RabbitRig private constructor(
         } else {
             TwoBoneDirections(null, null)
         }
-        aimBone3D("Thigh.L", "Hips", lLeg.upperDir, curWorld, nowMs)
-        aimBone3D("Shin.L", "Thigh.L", lLeg.lowerDir, curWorld, nowMs)
+        aimBone3D("Thigh.L", "Hips", lLeg.upperDir, curWorld)
+        aimBone3D("Shin.L", "Thigh.L", lLeg.lowerDir, curWorld)
 
         val rLeg = if (legsActive) {
             solve2BoneIk(joints, 8, 10, 12, 0.279f, 0.251f, 0.40f, 0.38f, poleKneeR)
         } else {
             TwoBoneDirections(null, null)
         }
-        aimBone3D("Thigh.R", "Hips", rLeg.upperDir, curWorld, nowMs)
-        aimBone3D("Shin.R", "Thigh.R", rLeg.lowerDir, curWorld, nowMs)
+        aimBone3D("Thigh.R", "Hips", rLeg.upperDir, curWorld)
+        aimBone3D("Shin.R", "Thigh.R", rLeg.lowerDir, curWorld)
+        return torsoOnlyRot
     }
 
     private fun aimBone3D(
@@ -681,7 +672,6 @@ private class RabbitRig private constructor(
         parentName: String,
         worldDirInput: Vector3?,
         curWorld: MutableMap<String, Quat>,
-        nowMs: Long,
     ) {
         val key = normJoint(name)
         val pKey = normJoint(parentName)
@@ -689,41 +679,15 @@ private class RabbitRig private constructor(
         val bindLocal = restRot[key] ?: return
         val pWorld = curWorld[pKey] ?: return
 
-        val resolvedDir = if (worldDirInput != null) {
-            dirCache[key] = worldDirInput to nowMs
-            worldDirInput
-        } else {
-            val cached = dirCache[key]
-            if (cached != null && nowMs - cached.second <= 150L) {
-                cached.first
-            } else {
-                dirCache.remove(key)
-                null
-            }
+        if (worldDirInput != null) {
+            val localTargetDir = normalizeVec(rotateVector(quatConjugate(pWorld), worldDirInput))
+            val bindDir = normalizeVec(rotateVector(bindLocal, Vector3(0f, 1f, 0f)))
+            val delta = quatFromUnitVectors(bindDir, localTargetDir)
+            jointRotations[key] = quatMultiply(delta, bindLocal)
         }
-
-        if (resolvedDir == null) {
-            skeletonPose.setJointRotation(actualName, bindLocal)
-            curWorld[key] = quatMultiply(pWorld, bindLocal)
-            return
-        }
-
-        val localTargetDir = normalizeVec(rotateVector(quatConjugate(pWorld), resolvedDir))
-        val bindDir = normalizeVec(rotateVector(bindLocal, Vector3(0f, 1f, 0f)))
-        val delta = quatFromUnitVectors(bindDir, localTargetDir)
-        val target = quatMultiply(delta, bindLocal)
+        val target = jointRotations[key] ?: bindLocal
         skeletonPose.setJointRotation(actualName, target)
         curWorld[key] = quatMultiply(pWorld, target)
-    }
-
-    private fun rotateBoneAroundRigZ(name: String, deltaRigZ: Float) {
-        val key = normJoint(name)
-        val actualName = actualJointName[key] ?: return
-        val bindLocal = restRot[key] ?: return
-        val parentWorld = parentWorldRot[key] ?: Quat.identity()
-        val localAxis = rotateVector(quatConjugate(parentWorld), Vector3(0f, 0f, 1f))
-        val target = quatMultiply(quatFromAxisAngle(localAxis, deltaRigZ), bindLocal)
-        skeletonPose.setJointRotation(actualName, target)
     }
 
     companion object {
@@ -796,7 +760,8 @@ private class RabbitRig private constructor(
 
 private class ModelSlot(
     val root: Entity,
-    val applyPose: ((PersonPose, Quat) -> Unit)? = null,
+    val resetPose: (() -> Unit)? = null,
+    val applyPose: ((TrackedPerson, Pose3D) -> Quat)? = null,
 )
 
 private suspend fun loadModelSlot(
@@ -826,7 +791,7 @@ private suspend fun loadModelSlot(
         }
         val rig = RabbitRig.create(meshRoot)
         pivot.enabled = false
-        return ModelSlot(pivot, rig?.let { it::applyPose })
+        return ModelSlot(pivot, rig?.let { it::reset }, rig?.let { it::applyPose })
     }
     val root = Entity.loadSuspend(kind.assetUri).apply {
         enabled = false
@@ -853,7 +818,10 @@ private suspend fun loadModelSlot(
                 root.addChild(this)
             }
             val rig = PenguinRig(head, leftFlipper, rightFlipper)
-            ModelSlot(root, rig::applyPose)
+            ModelSlot(root) { person, _ ->
+                rig.applyPose(person.pose)
+                Quat.identity()
+            }
         }
         ReplacementModel.BANANA, ReplacementModel.RABBIT -> ModelSlot(root, null)
     }

@@ -69,6 +69,27 @@
       "is_placeholder": false,
       "usage": 6
     },
+    "blaze_segmentation": {
+      "dimensions": [
+        256,
+        256
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "blaze_heatmap": {
+      "dimensions": [
+        64,
+        64,
+        39
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
     "blaze_w3d": {
       "dimensions": [
         1,
@@ -153,6 +174,14 @@
           "tensor": "blaze_conf"
         },
         {
+          "name": "Identity_2",
+          "tensor": "blaze_segmentation"
+        },
+        {
+          "name": "Identity_3",
+          "tensor": "blaze_heatmap"
+        },
+        {
           "name": "Identity_4",
           "tensor": "blaze_w3d"
         }
@@ -161,7 +190,7 @@
         "bin_path": "model/pose_landmarks_detector.tflite",
         "model_name": "blazepose_3d_full",
         "model_type": "tflite",
-        "model_target": "gpu",
+        "model_target": "cpu",
         "input": [
           {
             "name": "input_1",
@@ -188,6 +217,26 @@
             "shape": [
               1,
               1
+            ],
+            "encoding_type": "FP32"
+          },
+          {
+            "name": "Identity_2",
+            "shape": [
+              1,
+              256,
+              256,
+              1
+            ],
+            "encoding_type": "FP32"
+          },
+          {
+            "name": "Identity_3",
+            "shape": [
+              1,
+              64,
+              64,
+              39
             ],
             "encoding_type": "FP32"
           },

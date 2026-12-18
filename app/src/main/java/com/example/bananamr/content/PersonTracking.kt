@@ -72,7 +72,12 @@ internal fun bananaObservationFromMetricBox(
     model: ReplacementModel = ReplacementModel.BANANA,
     pose: PersonPose = PersonPose(),
 ): PersonObservation {
-    val sy = (heightMeters * model.heightMargin / model.coverHeight).coerceIn(0.25f, 2.2f)
+    val boxScale = heightMeters * model.heightMargin / model.coverHeight
+    val sy = if (model == ReplacementModel.RABBIT) {
+        pose.pose3d?.rabbitTorsoScale() ?: boxScale.coerceIn(0.55f, 1.20f)
+    } else {
+        boxScale.coerceIn(0.25f, 2.2f)
+    }
     val sx = if (model.uniformScale) sy * model.widthBoost else (widthMeters * model.widthMargin / model.coverWidth).coerceIn(0.25f, 2.5f)
     val sz = if (model.uniformScale) sy * model.depthBoost else sx.coerceIn(0.45f, 1.8f)
     val position = Vector3(

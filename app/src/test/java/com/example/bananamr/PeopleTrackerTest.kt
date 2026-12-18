@@ -12,6 +12,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -67,6 +68,26 @@ class PeopleTrackerTest {
     }
 
     @Test
+    fun waitsForConsistentDepthAndMovesWithoutSnappingAfterConfirmation() {
+        val tracker = PeopleTracker()
+        val head = Vector3.ZERO
+        val near = obs(0f)
+        val far = near.copy(position = Vector3(0f, 0f, -2.9f))
+        val original = tracker.update(listOf(near), 0, head).single()
+
+        assertEquals(-2f, tracker.update(listOf(far), 33, head).single().position.z, .001f)
+        tracker.update(listOf(near), 66, head)
+        for (time in listOf(99L, 132L)) {
+            val held = tracker.update(listOf(far), time, head).single()
+            assertEquals(original.id, held.id)
+            assertTrue(held.position.z > -2.1f)
+        }
+        val accepted = tracker.update(listOf(far), 165, head).single()
+        assertEquals(original.id, accepted.id)
+        assertTrue(accepted.position.z in -2.25f..-2.10f)
+    }
+
+    @Test
     fun tracksAdjacentCrowdPeopleWithoutSuppressingNeighborsAndClearsGhost() {
         val tracker = PeopleTracker()
         val head = Vector3.ZERO
@@ -101,9 +122,8 @@ class PeopleTrackerTest {
         // Rate-limited target min(1.4, 0.9 * 1.12) = 1.008; EMA 0.70 * 0.9 + 0.30 * 1.008 = 0.9324
         assertEquals(0.9324f, smoothed[0].scale.y, 0.001f)
 
-        // Gap > 200ms snaps directly to the new scale
-        val snapped = tracker.update(grown, 300)
-        assertEquals(1.4f, snapped[0].scale.y, 0.001f)
+        val reacquired = tracker.update(grown, 300)
+        assertEquals(0.9324f * 1.036f, reacquired[0].scale.y, 0.001f)
     }
 
     @Test
@@ -153,5 +173,41 @@ class PeopleTrackerTest {
         val p3d = smoothed.pose.pose3d!!
         assertTrue(p3d.torsoPitch > 0f && p3d.torsoPitch < 0.20f)
         assertTrue(p3d.joints[5].z > 0f && p3d.joints[5].z < 0.50f)
+    }
+
+    @Test
+    fun holds3dForItsOwnTrackThroughMissingFramesAndResumesFiltering() {
+        val tracker = PeopleTracker()
+        val left = obs(-1f)
+        val right = obs(1f)
+        val initial = Pose3D(List(Pose3DReadback.JOINT_COUNT) { Joint3D(0f, 0f, 0f, .9f) })
+        val next = initial.copy(torsoPitch = .4f)
+        tracker.update(listOf(left.copy(pose = PersonPose(pose3d = initial)), right), 0)
+
+        val held = tracker.update(listOf(right, left), 250)
+        assertEquals(initial, held[0].pose.pose3d)
+        assertNull(held[1].pose.pose3d)
+
+        val resumed = tracker.update(listOf(left.copy(pose = PersonPose(pose3d = next)), right), 283)
+        val pitch = checkNotNull(resumed[0].pose.pose3d).torsoPitch
+        assertTrue(pitch > 0f && pitch < .4f)
+        assertNull(resumed[1].pose.pose3d)
+        assertNull(tracker.update(listOf(left), 1000).single().pose.pose3d)
+    }
+
+    @Test
+    fun keepsRenderedAvatarDuringPositionDropoutAndHidesItAfterGracePeriod() {
+        val tracker = PeopleTracker()
+        val observation = obs(0f).copy(
+            pose = PersonPose(pose3d = Pose3D(List(Pose3DReadback.JOINT_COUNT) { Joint3D(0f, 0f, 0f, .9f) })),
+        )
+        val initial = tracker.update(listOf(observation), 0, Vector3.ZERO).single()
+        val contested = observation.copy(position = Vector3(0f, 0f, -3.5f), pose = PersonPose())
+        val held = tracker.update(listOf(contested), 200, Vector3.ZERO).single()
+        assertEquals(initial, held)
+        assertTrue(tracker.update(emptyList(), 321, Vector3.ZERO).isEmpty())
+        val reacquired = tracker.update(listOf(observation.copy(pose = PersonPose())), 450, Vector3.ZERO).single()
+        assertEquals(initial.id, reacquired.id)
+        assertEquals(initial.pose.pose3d, reacquired.pose.pose3d)
     }
 }

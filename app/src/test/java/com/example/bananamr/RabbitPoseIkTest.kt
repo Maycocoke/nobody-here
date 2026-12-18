@@ -1,10 +1,12 @@
 package com.example.bananamr
 
 import com.example.bananamr.content.Joint3D
+import com.example.bananamr.content.Pose3D
 import com.example.bananamr.content.Pose3DReadback
 import com.example.bananamr.content.quatFromUnitVectors
 import com.example.bananamr.content.rotateVector
 import com.example.bananamr.content.solve2BoneIk
+import com.example.bananamr.content.torsoRotation
 import com.pico.spatial.core.math.Vector3
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -33,6 +35,22 @@ class RabbitPoseIkTest {
         val flip = quatFromUnitVectors(Vector3(0f, 1f, 0f), Vector3(0f, -1f, 0f))
         val rotatedDown = rotateVector(flip, Vector3(0f, 1f, 0f))
         assertEquals(-1f, rotatedDown.y, 1e-4f)
+    }
+
+    @Test
+    fun torsoOrientationFollows3dShouldersAndRejectsUnreliableHips() {
+        val joints = emptyJoints()
+        joints[1] = Joint3D(0f, 0.5f, -0.2f, 0.9f)
+        joints[2] = Joint3D(0f, 0.5f, 0.2f, 0.9f)
+        joints[7] = Joint3D(0f, 0f, -0.1f, 0.9f)
+        joints[8] = Joint3D(0f, 0f, 0.1f, 0.9f)
+        val rotation = checkNotNull(Pose3D(joints).torsoRotation())
+        val forward = rotateVector(rotation, Vector3(0f, 0f, 1f))
+        assertEquals(1f, forward.x, 1e-4f)
+        assertEquals(0f, forward.z, 1e-4f)
+
+        joints[7] = joints[7].copy(confidence = 0f)
+        assertNull(Pose3D(joints).torsoRotation())
     }
 
     @Test

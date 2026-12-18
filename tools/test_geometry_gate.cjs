@@ -40,9 +40,12 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
 
     const uv = new Float32Array(80);
     const detected = new Float32Array(128);
-    vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
+    const person_roi = new Float32Array(32);
+    vm.runInNewContext(decodeAndSample, { yolo, uv, detected, person_roi });
 
     assert.ok(Math.abs(detected[0] - 0.96) < 1e-5);
+    assert.ok(Math.abs(person_roi[0] - 3.2) < 1e-4);
+    assert.ok(Math.abs(person_roi[2] - 96) < 1e-4);
     assert.ok(Math.abs(detected[16] - 0.90) < 1e-5);
     assert.ok(Math.abs(detected[112] - 0.60) < 1e-5);
     for (let p = 0; p < 3; p++) {
@@ -73,7 +76,7 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
         point[j * 3 + 2] = z;
     });
 
-    // Slot 1: 1 missing point, 1 background point (-5.0), 1 valid torso point (-2.0) -> closer middle (-2.0) wins
+    // Slot 1: two conflicting depths, so neither can establish a new position.
     detected.set([0.65, 128, 256, 80, 180, 0, 0, 0, 0.45, 0.45, 0.45, 0.45, 0.04, 0.04, 0.04, 0.04], 16);
     uv.set([128, 256, 120, 256, 136, 256], 10);
     point.set([-0.6, 0.0, -2.0], 15);
@@ -86,13 +89,17 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     const result = new Float32Array(138);
     const roi_affine = new Float32Array(6);
     const roi_meta = new Float32Array(4);
-    vm.runInNewContext(projectDepth, { point, detected, uv, cam, result, roi_affine, roi_meta });
+    const person_roi = new Float32Array(32);
+    person_roi.set([240, 180, 110, 220], 0);
+    vm.runInNewContext(projectDepth, { point, detected, uv, cam, result, roi_affine, roi_meta, person_roi });
     assert.equal(roi_meta[0], 0);
-    assert.ok(roi_meta[3] >= 256);
+    assert.equal(roi_meta[1], 240);
+    assert.equal(roi_meta[2], 180);
+    assert.ok(Math.abs(roi_meta[3] - 220 * 1.28) < 1e-4);
     assert.ok(Math.abs(roi_affine[0] - 256 / roi_meta[3]) < 1e-4);
 
     assert.equal(result[136], 3);
-    assert.equal(result[137], 2);
+    assert.equal(result[137], 1);
 
     // Slot 0: sorted z desc -> [-1.98, -2.0, -2.04], median idx 1 -> (256, 232, 0.2, -0.12, -2.0)
     assert.ok(Math.abs(result[0] - 0.88) < 1e-5);
@@ -113,9 +120,8 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     assert.ok(Math.abs(result[15] - 0.30) < 1e-5);
     assert.ok(Math.abs(result[16] - 0.05) < 1e-5);
 
-    // Slot 1: closer point -2.0 chosen over -5.0
-    assert.ok(Math.abs(result[17] - 0.65) < 1e-5);
-    assert.ok(Math.abs(result[20] - (-2.0)) < 1e-4);
+    assert.equal(result[17], 0);
+    assert.equal(result[20], 0);
 
     // Slot 2 zeroed
     assert.equal(result[34], 0);
@@ -410,7 +416,9 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     const result = new Float32Array(138);
     const roi_affine = new Float32Array(6);
     const roi_meta = new Float32Array(4);
-    vm.runInNewContext(projectDepth, { point, detected, uv, cam, result, roi_affine, roi_meta });
+    const person_roi = new Float32Array(32);
+    person_roi.set([256, 256, 100, 200], 0);
+    vm.runInNewContext(projectDepth, { point, detected, uv, cam, result, roi_affine, roi_meta, person_roi });
     assert.ok(result[8] > 0.35 && result[8] < 0.78, `expected stereo shoulder yaw pull above 0.35, got ${result[8]}`);
 }
 

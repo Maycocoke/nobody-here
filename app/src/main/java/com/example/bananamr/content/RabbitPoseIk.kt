@@ -4,6 +4,7 @@ import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -26,6 +27,41 @@ internal data class Pose3D(
     val headYaw: Float = 0f,
     val headPitch: Float = 0f,
 )
+
+internal fun Pose3D.rabbitTorsoScale(): Float? {
+    val leftShoulder = joints[1]
+    val rightShoulder = joints[2]
+    val leftHip = joints[7]
+    val rightHip = joints[8]
+    if (minOf(leftShoulder.confidence, rightShoulder.confidence, leftHip.confidence, rightHip.confidence) < 0.45f) {
+        return null
+    }
+    val x = (leftShoulder.x + rightShoulder.x - leftHip.x - rightHip.x) * 0.5f
+    val y = (leftShoulder.y + rightShoulder.y - leftHip.y - rightHip.y) * 0.5f
+    val z = (leftShoulder.z + rightShoulder.z - leftHip.z - rightHip.z) * 0.5f
+    val torsoLength = sqrt(x * x + y * y + z * z)
+    // rabbit.glb bind distance from Hips to the midpoint of both UpperArm joints.
+    val rabbitTorsoLength = 0.623f
+    return if (torsoLength in 0.25f..0.85f) (torsoLength / rabbitTorsoLength).coerceIn(0.55f, 1.20f) else null
+}
+
+internal fun Pose3D.torsoRotation(): Quat? {
+    val leftShoulder = joints[1]
+    val rightShoulder = joints[2]
+    val leftHip = joints[7]
+    val rightHip = joints[8]
+    if (minOf(leftShoulder.confidence, rightShoulder.confidence, leftHip.confidence, rightHip.confidence) < 0.25f) {
+        return null
+    }
+    val shoulderX = leftShoulder.x - rightShoulder.x
+    val shoulderZ = leftShoulder.z - rightShoulder.z
+    val torsoX = (leftShoulder.x + rightShoulder.x - leftHip.x - rightHip.x) * 0.5f
+    val torsoY = (leftShoulder.y + rightShoulder.y - leftHip.y - rightHip.y) * 0.5f
+    if (hypot(shoulderX, shoulderZ) < 0.08f || hypot(torsoX, torsoY) < 0.10f) return null
+    val yaw = atan2(-shoulderZ, shoulderX)
+    val roll = atan2(-torsoX, torsoY).coerceIn(-0.6f, 0.6f)
+    return quatMultiply(quatFromAxisZ(roll), quatMultiply(quatFromAxisY(yaw), quatFromAxisX(torsoPitch)))
+}
 
 internal data class TwoBoneDirections(
     val upperDir: Vector3?,

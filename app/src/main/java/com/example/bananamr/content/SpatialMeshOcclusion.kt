@@ -14,6 +14,7 @@ import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
+import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.sense.base.AnchorUpdate
 import com.pico.spatial.sense.base.SemanticLabelType
@@ -23,11 +24,33 @@ import com.pico.spatial.sense.mesh.MeshTrackingManager
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 private const val MESH_UPDATE_MIN_INTERVAL_MS = 400L
+
+/** The padded line from the viewer to the panel conservatively covers both eyes and all panel corners. */
+internal fun meshIntersectsPanelSightline(start: Vector3, end: Vector3, halfExtent: Vector3, padding: Float): Boolean {
+    var enter = 0f
+    var exit = 1f
+    fun intersectsAxis(origin: Float, target: Float, extent: Float): Boolean {
+        val limit = extent + padding
+        val step = target - origin
+        if (abs(step) < 1e-5f) return abs(origin) <= limit
+        val a = (-limit - origin) / step
+        val b = (limit - origin) / step
+        enter = maxOf(enter, minOf(a, b))
+        exit = minOf(exit, maxOf(a, b))
+        return enter <= exit
+    }
+    return intersectsAxis(start.x, end.x, halfExtent.x) &&
+        intersectsAxis(start.y, end.y, halfExtent.y) &&
+        intersectsAxis(start.z, end.z, halfExtent.z)
+}
 
 internal fun hasHumanSemantics(semantics: List<SemanticLabelType>): Boolean =
     semantics.any { it == SemanticLabelType.HUMAN }
@@ -67,10 +90,39 @@ internal class SpatialMeshOcclusionController(
     private val worldRoot: Entity,
     private val occlusionGroup: DrawOrderGroup,
 ) {
+    private data class MeshBounds(val position: Vector3, val inverseRotation: Quat, val halfExtent: Vector3)
+    private data class PanelSightline(val eye: Vector3, val panel: Vector3, val padding: Float) {
+        fun intersects(bounds: MeshBounds): Boolean {
+            val eyeInMesh = rotateVector(bounds.inverseRotation, eye - bounds.position)
+            val panelInMesh = rotateVector(bounds.inverseRotation, panel - bounds.position)
+            return meshIntersectsPanelSightline(eyeInMesh, panelInMesh, bounds.halfExtent, padding)
+        }
+    }
+
     private val entityMap = mutableMapOf<UUID, Entity>()
     private val meshMap = mutableMapOf<UUID, MeshResource>()
+    private val boundsMap = mutableMapOf<UUID, MeshBounds>()
     private val lastUpdateMs = mutableMapOf<UUID, Long>()
     private var occlusionMaterial: UnlitMaterial? = null
+    private var panelSightline: PanelSightline? = null
+
+    fun keepPanelVisible(eye: Vector3, panel: Vector3, halfDiagonal: Float) {
+        val sightline = PanelSightline(
+            worldRoot.convertPositionFrom(eye, null),
+            worldRoot.convertPositionFrom(panel, null),
+            halfDiagonal + 0.04f,
+        )
+        if (sightline == panelSightline) return
+        panelSightline = sightline
+        for ((id, bounds) in boundsMap) {
+            entityMap[id]?.let { updateMeshVisibility(it, bounds) }
+        }
+    }
+
+    private fun updateMeshVisibility(entity: Entity, bounds: MeshBounds) {
+        val visible = panelSightline?.intersects(bounds) != true
+        if (entity.selfEnabled != visible) entity.enabled = visible
+    }
 
     private fun ensureMaterial(): UnlitMaterial =
         occlusionMaterial ?: UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
@@ -113,8 +165,8 @@ internal class SpatialMeshOcclusionController(
         } catch (error: Exception) {
             Log.w("BananaMR", "spatial_mesh_occlusion_unavailable", error)
         } finally {
-            collector.cancel()
-            withContext(Dispatchers.Main.immediate) {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                collector.cancelAndJoin()
                 clearAll(onCountChanged)
                 try {
                     MeshTrackingManager.stop()
@@ -146,6 +198,8 @@ internal class SpatialMeshOcclusionController(
 
         val pos = worldRoot.convertPositionFrom(anchor.transform.position, null)
         val rot = worldRoot.convertRotationFrom(anchor.transform.rotation.toQuat(), null)
+        val bounds = MeshBounds(pos, quatConjugate(rot), anchor.boundingBoxSize * 0.5f)
+        boundsMap[uuid] = bounds
         val existing = entityMap[uuid]
         if (existing != null) {
             existing.components.get<ModelComponent>()?.mesh = mesh
@@ -154,6 +208,7 @@ internal class SpatialMeshOcclusionController(
                 setPosition(pos)
                 setQuaternion(rot)
             }
+            updateMeshVisibility(existing, bounds)
         } else {
             val entity = ModelEntity(mesh, ensureMaterial()).apply {
                 components.set(DrawOrderGroupComponent(occlusionGroup, 0))
@@ -161,6 +216,7 @@ internal class SpatialMeshOcclusionController(
                     setPosition(pos)
                     setQuaternion(rot)
                 }
+                updateMeshVisibility(this, bounds)
             }
             worldRoot.addChild(entity)
             entityMap[uuid] = entity
@@ -204,6 +260,7 @@ internal class SpatialMeshOcclusionController(
     private fun removeAnchor(uuid: UUID, onCountChanged: (Int) -> Unit) {
         entityMap.remove(uuid)?.destroy(true)
         meshMap.remove(uuid)?.close()
+        boundsMap.remove(uuid)
         lastUpdateMs.remove(uuid)
         onCountChanged(entityMap.size)
     }
@@ -213,6 +270,7 @@ internal class SpatialMeshOcclusionController(
         entityMap.clear()
         meshMap.values.forEach { it.close() }
         meshMap.clear()
+        boundsMap.clear()
         lastUpdateMs.clear()
         onCountChanged(0)
     }
