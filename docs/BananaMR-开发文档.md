@@ -2,7 +2,7 @@
 
 **代码基线：** v0.2.4 / `59be142` · **项目路径：** `/Users/bytedance/banana`
 
-**应用：** `com.example.bananamr` · `versionCode=11` · ARM64
+**应用：** `nobodyhere.mr` · `versionCode=11` · ARM64
 
 **开发环境：** Kotlin / SpatialUI / PICO Spatial SDK 6.3.4、Android SDK 35、JDK 21、PICO CLI。
 
@@ -33,7 +33,7 @@
 | `MediaInference.kt` / `DemoCandidates.kt` / `DemoSilhouette.kt` | 模拟器调试样例，用 LiteRT 的 CPU 路径跑检测和轮廓分割。二维外框映射到固定深度平面；轮廓不足时用默认尺寸，不输出米制体型。 |
 | `BananaVoice.kt` / `res/raw/banana_voice.wav` | `RECORD_AUDIO` 授权后，以 16 kHz 单声道做声音活动判断；播放时及冷却期间不采集，退出生命周期时释放。试听不需要麦克风。当前不做来源识别或语音替换。 |
 
-Kotlin 文件位于 `app/src/main/java/com/example/bananamr/content/`。模型和音效可用 `tools/generate_banana.py` 与 `tools/generate_banana_voice.py` 重建。
+Kotlin 文件位于 `app/src/main/java/nobodyhere/mr/content/`。模型和音效可用 `tools/generate_banana.py` 与 `tools/generate_banana_voice.py` 重建。
 
 ### BlazePose 输出与回读协议
 
@@ -52,7 +52,7 @@ pico-cli spatialml pipeline verify --package app/src/main/assets/SpatialML/banan
 pico-cli device list
 PICO_DEVICE='替换为头显序列号'
 pico-cli app install app/build/outputs/apk/debug/app-debug.apk --device "$PICO_DEVICE" --replace
-pico-cli app launch com.example.bananamr --device "$PICO_DEVICE"
+pico-cli app launch nobodyhere.mr --device "$PICO_DEVICE"
 adb -s "$PICO_DEVICE" logcat -v threadtime BananaMRDiag:I BananaMRVoice:I BananaMR:I AndroidRuntime:E '*:S' \
   | tee BananaMR-v0.2.4-headset.log
 ```

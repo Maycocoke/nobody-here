@@ -1,4 +1,4 @@
-package com.example.bananamr.content
+package nobodyhere.mr.content
 
 import android.graphics.Bitmap
 import android.graphics.Canvas

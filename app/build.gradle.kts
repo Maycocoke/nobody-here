@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.bananamr"
+    namespace = "nobodyhere.mr"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.bananamr"
+        applicationId = "nobodyhere.mr"
         minSdk = 35
         targetSdk = 35
         versionCode = 12

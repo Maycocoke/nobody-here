@@ -1,4 +1,4 @@
-package com.example.bananamr.content
+package nobodyhere.mr.content
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -10,7 +10,7 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.util.Log
-import com.example.bananamr.R
+import nobodyhere.mr.R
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.PI

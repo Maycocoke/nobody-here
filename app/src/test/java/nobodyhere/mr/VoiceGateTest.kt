@@ -1,7 +1,7 @@
-package com.example.bananamr
+package nobodyhere.mr
 
-import com.example.bananamr.content.BananaSynthesizer
-import com.example.bananamr.content.VoiceGate
+import nobodyhere.mr.content.BananaSynthesizer
+import nobodyhere.mr.content.VoiceGate
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin

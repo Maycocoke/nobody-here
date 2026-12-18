@@ -1,6 +1,6 @@
-package com.example.bananamr
+package nobodyhere.mr
 
-import com.example.bananamr.content.BananaSpatialStage
+import nobodyhere.mr.content.BananaSpatialStage
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.foundation.dsl.DefaultStage
 import com.pico.spatial.ui.foundation.dsl.SpatialAppScope

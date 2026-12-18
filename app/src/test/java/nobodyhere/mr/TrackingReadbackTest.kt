@@ -1,13 +1,13 @@
-package com.example.bananamr
+package nobodyhere.mr
 
-import com.example.bananamr.content.Joint3D
-import com.example.bananamr.content.MAX_PEOPLE
-import com.example.bananamr.content.Pose3D
-import com.example.bananamr.content.Pose3DReadback
-import com.example.bananamr.content.ReplacementModel
-import com.example.bananamr.content.TrackingReadback
-import com.example.bananamr.content.YOLO_ANCHOR_COUNT
-import com.example.bananamr.content.selectYoloCandidates
+import nobodyhere.mr.content.Joint3D
+import nobodyhere.mr.content.MAX_PEOPLE
+import nobodyhere.mr.content.Pose3D
+import nobodyhere.mr.content.Pose3DReadback
+import nobodyhere.mr.content.ReplacementModel
+import nobodyhere.mr.content.TrackingReadback
+import nobodyhere.mr.content.YOLO_ANCHOR_COUNT
+import nobodyhere.mr.content.selectYoloCandidates
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test

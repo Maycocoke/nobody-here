@@ -1,4 +1,4 @@
-package com.example.bananamr
+package nobodyhere.mr
 
 import org.junit.Test
 

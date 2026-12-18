@@ -1,4 +1,4 @@
-package com.example.bananamr.content
+package nobodyhere.mr.content
 
 import android.Manifest
 import android.app.Activity

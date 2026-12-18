@@ -1,4 +1,4 @@
-package com.example.bananamr.platform
+package nobodyhere.mr.platform
 
 import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
 

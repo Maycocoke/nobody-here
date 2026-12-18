@@ -1,4 +1,4 @@
-package com.example.bananamr.content
+package nobodyhere.mr.content
 
 import kotlin.math.max
 import kotlin.math.min

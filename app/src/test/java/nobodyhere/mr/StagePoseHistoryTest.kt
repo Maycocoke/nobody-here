@@ -1,10 +1,10 @@
-package com.example.bananamr
+package nobodyhere.mr
 
-import com.example.bananamr.content.HeadPose
-import com.example.bananamr.content.StagePoseHistory
-import com.example.bananamr.content.cameraPointToStage
-import com.example.bananamr.content.rotateVector
-import com.example.bananamr.content.yawFacingHead
+import nobodyhere.mr.content.HeadPose
+import nobodyhere.mr.content.StagePoseHistory
+import nobodyhere.mr.content.cameraPointToStage
+import nobodyhere.mr.content.rotateVector
+import nobodyhere.mr.content.yawFacingHead
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import kotlin.math.sqrt

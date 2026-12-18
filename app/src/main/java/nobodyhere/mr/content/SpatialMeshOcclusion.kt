@@ -1,4 +1,4 @@
-package com.example.bananamr.content
+package nobodyhere.mr.content
 
 import android.os.SystemClock
 import android.util.Log

@@ -1,12 +1,12 @@
-package com.example.bananamr
+package nobodyhere.mr
 
-import com.example.bananamr.content.Joint3D
-import com.example.bananamr.content.MAX_PEOPLE
-import com.example.bananamr.content.PeopleTracker
-import com.example.bananamr.content.PersonObservation
-import com.example.bananamr.content.PersonPose
-import com.example.bananamr.content.Pose3D
-import com.example.bananamr.content.Pose3DReadback
+import nobodyhere.mr.content.Joint3D
+import nobodyhere.mr.content.MAX_PEOPLE
+import nobodyhere.mr.content.PeopleTracker
+import nobodyhere.mr.content.PersonObservation
+import nobodyhere.mr.content.PersonPose
+import nobodyhere.mr.content.Pose3D
+import nobodyhere.mr.content.Pose3DReadback
 import com.pico.spatial.core.math.Vector3
 import kotlin.math.PI
 import kotlin.math.abs

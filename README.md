@@ -27,7 +27,7 @@ PICO Space Pro 上的多人混合现实原型。开启「实验跟随（最多 3
 pico-cli spatialml pipeline verify --package app/src/main/assets/SpatialML/banana
 pico-cli device list
 pico-cli app install app/build/outputs/apk/debug/app-debug.apk --device <头显序列号> --replace
-pico-cli app launch com.example.bananamr --device <头显序列号>
+pico-cli app launch nobodyhere.mr --device <头显序列号>
 ```
 
 ## 真机验收

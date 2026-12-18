@@ -1,8 +1,8 @@
-package com.example.bananamr
+package nobodyhere.mr
 
-import com.example.bananamr.content.filterNonHumanTriangleIndices
-import com.example.bananamr.content.hasHumanSemantics
-import com.example.bananamr.content.meshIntersectsPanelSightline
+import nobodyhere.mr.content.filterNonHumanTriangleIndices
+import nobodyhere.mr.content.hasHumanSemantics
+import nobodyhere.mr.content.meshIntersectsPanelSightline
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.sense.base.SemanticLabelType
 import org.junit.Assert.assertEquals

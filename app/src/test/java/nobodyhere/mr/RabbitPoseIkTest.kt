@@ -1,12 +1,12 @@
-package com.example.bananamr
+package nobodyhere.mr
 
-import com.example.bananamr.content.Joint3D
-import com.example.bananamr.content.Pose3D
-import com.example.bananamr.content.Pose3DReadback
-import com.example.bananamr.content.quatFromUnitVectors
-import com.example.bananamr.content.rotateVector
-import com.example.bananamr.content.solve2BoneIk
-import com.example.bananamr.content.torsoRotation
+import nobodyhere.mr.content.Joint3D
+import nobodyhere.mr.content.Pose3D
+import nobodyhere.mr.content.Pose3DReadback
+import nobodyhere.mr.content.quatFromUnitVectors
+import nobodyhere.mr.content.rotateVector
+import nobodyhere.mr.content.solve2BoneIk
+import nobodyhere.mr.content.torsoRotation
 import com.pico.spatial.core.math.Vector3
 import kotlin.math.abs
 import kotlin.math.sqrt

@@ -1,4 +1,4 @@
-package com.example.bananamr.content
+package nobodyhere.mr.content
 
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3

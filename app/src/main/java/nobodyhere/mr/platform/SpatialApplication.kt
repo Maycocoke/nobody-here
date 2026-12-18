@@ -1,8 +1,8 @@
-package com.example.bananamr.platform
+package nobodyhere.mr.platform
 
 import android.app.Application
 import com.pico.spatial.ui.foundation.dsl.launch
-import com.example.bananamr.mainApp
+import nobodyhere.mr.mainApp
 
 class SpatialApplication : Application() {
     override fun onCreate() {
