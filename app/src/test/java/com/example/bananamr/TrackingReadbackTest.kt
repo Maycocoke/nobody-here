@@ -1,6 +1,9 @@
 package com.example.bananamr
 
+import com.example.bananamr.content.Joint3D
 import com.example.bananamr.content.MAX_PEOPLE
+import com.example.bananamr.content.Pose3D
+import com.example.bananamr.content.Pose3DReadback
 import com.example.bananamr.content.ReplacementModel
 import com.example.bananamr.content.TrackingReadback
 import com.example.bananamr.content.YOLO_ANCHOR_COUNT
@@ -46,7 +49,7 @@ class TrackingReadbackTest {
         assertEquals(2, readback.depthCount)
         assertEquals(1, readback.observations.size)
         val obs = readback.observations.single()
-        assertEquals(-2.08f, obs.position.z, 0.001f)
+        assertEquals(-1.98f, obs.position.z, 0.001f)
         assertEquals(0.60f * 1.16f / 0.744f, obs.scale.x, 0.001f)
         assertEquals(1.65f * 1.12f / 1.815f, obs.scale.y, 0.001f)
         assertEquals(0.18f, obs.pose.torsoRoll, 0.001f)
@@ -108,7 +111,7 @@ class TrackingReadbackTest {
 
         val obs = TrackingReadback.decode(payload, ReplacementModel.PENGUIN).observations.single()
         val expected = 1.70f * 1.12f / 1.80f
-        assertEquals(-2.08f, obs.position.z, 0.001f)
+        assertEquals(-1.98f, obs.position.z, 0.001f)
         assertEquals(expected, obs.scale.x, 0.001f)
         assertEquals(expected, obs.scale.y, 0.001f)
         assertEquals(expected, obs.scale.z, 0.001f)
@@ -127,11 +130,26 @@ class TrackingReadbackTest {
         payload[TrackingReadback.VALUE_COUNT - 1] = 1f
 
         val obs = TrackingReadback.decode(payload, ReplacementModel.RABBIT).observations.single()
-        val sy = 1.80f * 1.12f / 1.80f
-        assertEquals(sy, obs.scale.x, 0.001f)
+        val sy = 1.80f * 1.22f / 1.80f
+        assertEquals(sy * 1.12f, obs.scale.x, 0.001f)
         assertEquals(sy, obs.scale.y, 0.001f)
-        assertEquals(sy, obs.scale.z, 0.001f)
+        assertEquals(sy * 1.08f, obs.scale.z, 0.001f)
         assertEquals(0.10f, obs.position.y, 0.001f)
-        assertEquals(-2.08f, obs.position.z, 0.001f)
+        assertEquals(-1.98f, obs.position.z, 0.001f)
+    }
+
+    @Test
+    fun attachesPose3dOnlyToMatchingRawSlot() {
+        val payload = FloatArray(TrackingReadback.VALUE_COUNT)
+        payload[0] = 0.85f; payload[3] = -2.0f; payload[4] = 0.6f; payload[5] = 1.7f
+        payload[17] = 0.90f; payload[20] = -1.8f; payload[21] = 0.6f; payload[22] = 1.7f
+        payload[TrackingReadback.VALUE_COUNT - 2] = 2f
+        payload[TrackingReadback.VALUE_COUNT - 1] = 2f
+
+        val pose3d = Pose3D(List(Pose3DReadback.JOINT_COUNT) { Joint3D(0.1f, 0.2f, 0.3f, 0.9f) }, torsoPitch = 0.15f)
+        val decoded = TrackingReadback.decode(payload, ReplacementModel.RABBIT, 1 to pose3d)
+        assertEquals(2, decoded.observations.size)
+        assertEquals(null, decoded.observations[0].pose.pose3d)
+        assertEquals(0.15f, decoded.observations[1].pose.pose3d!!.torsoPitch, 1e-4f)
     }
 }

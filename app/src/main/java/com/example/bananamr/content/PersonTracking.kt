@@ -6,6 +6,8 @@ import android.util.Log
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ml.readback.readbackContentSuspend
+import com.pico.spatial.ml.securemr.GlobalTensor
+import com.pico.spatial.ml.securemr.PipelinePackagePipeline
 import com.pico.spatial.ml.securemr.SpatialMLInstance
 import com.pico.spatial.ml.securemr.SpatialMLSession
 import com.pico.spatial.ml.securemr.loadPipelinePackageFromAssets
@@ -15,8 +17,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
-private const val CAPTURE_TO_SUBMIT_OFFSET_NS = 12_000_000L
+private const val CAPTURE_TO_SUBMIT_OFFSET_NS = 32_000_000L
 private const val LEFT_CAMERA_X_OFFSET = 0.032f
+private const val MIN_PIPELINE_PERIOD_MS = 22L
+private const val POST_SUBMIT_WAIT_MS = 12L
 
 internal enum class ReplacementModel(
     val label: String,
@@ -28,8 +32,10 @@ internal enum class ReplacementModel(
     val offsetX: Float,
     val offsetY: Float,
     val uniformScale: Boolean = false,
+    val widthBoost: Float = 1f,
+    val depthBoost: Float = 1f,
 ) {
-    RABBIT("星黛紫兔", "asset://SpatialML/banana/rabbit.glb", 0.88f, 1.80f, 1.18f, 1.12f, 0f, 0f, true),
+    RABBIT("星黛紫兔", "asset://SpatialML/banana/rabbit.glb", 0.88f, 1.80f, 1.18f, 1.22f, 0f, 0f, true, 1.12f, 1.08f),
     PENGUIN("卡通企鹅", "asset://SpatialML/banana/penguin_body.glb", 0.88f, 1.80f, 1.18f, 1.12f, 0f, 0f, true),
     BANANA("大香蕉", "asset://SpatialML/banana/banana.glb", 0.744f, 1.815f, 1.16f, 1.12f, 0.0133f, 0.0039f, false),
 }
@@ -46,6 +52,7 @@ internal data class PersonPose(
     val rightThighAngle: Float = 0.04f,
     val leftShinAngle: Float = 0.04f,
     val rightShinAngle: Float = 0.04f,
+    val pose3d: Pose3D? = null,
 )
 
 internal data class PersonObservation(
@@ -61,13 +68,13 @@ internal fun bananaObservationFromMetricBox(
     z: Float,
     widthMeters: Float,
     heightMeters: Float,
-    depthPadding: Float = -0.08f,
+    depthPadding: Float = 0.02f,
     model: ReplacementModel = ReplacementModel.BANANA,
     pose: PersonPose = PersonPose(),
 ): PersonObservation {
     val sy = (heightMeters * model.heightMargin / model.coverHeight).coerceIn(0.25f, 2.2f)
-    val sx = if (model.uniformScale) sy else (widthMeters * model.widthMargin / model.coverWidth).coerceIn(0.25f, 2.5f)
-    val sz = if (model.uniformScale) sy else sx.coerceIn(0.45f, 1.8f)
+    val sx = if (model.uniformScale) sy * model.widthBoost else (widthMeters * model.widthMargin / model.coverWidth).coerceIn(0.25f, 2.5f)
+    val sz = if (model.uniformScale) sy * model.depthBoost else sx.coerceIn(0.45f, 1.8f)
     val position = Vector3(
         x - model.offsetX * sx,
         y - model.offsetY * sy,
@@ -88,6 +95,7 @@ internal data class TrackingReadback(
         fun decode(
             values: FloatArray,
             model: ReplacementModel = ReplacementModel.BANANA,
+            pose3dSlot: Pair<Int, Pose3D>? = null,
         ): TrackingReadback {
             require(values.size == VALUE_COUNT) {
                 "Expected $VALUE_COUNT floats, got ${values.size}"
@@ -111,7 +119,7 @@ internal data class TrackingReadback(
                     val z = values[offset + 3]
                     val w = values[offset + 4]
                     val h = values[offset + 5]
-                    if (score < YOLO_SCORE_THRESHOLD || z >= -0.35f || z <= -6.5f || w <= 0f || h <= 0f) {
+                    if (score < YOLO_SCORE_THRESHOLD || z >= -0.35f || z <= -10.0f || w <= 0f || h <= 0f) {
                         continue
                     }
                     val pose = PersonPose(
@@ -126,6 +134,7 @@ internal data class TrackingReadback(
                         rightThighAngle = values[offset + 14].coerceIn(-0.6f, 1.6f),
                         leftShinAngle = values[offset + 15].coerceIn(-0.6f, 1.6f),
                         rightShinAngle = values[offset + 16].coerceIn(-0.6f, 1.6f),
+                        pose3d = if (pose3dSlot != null && pose3dSlot.first == i) pose3dSlot.second else null,
                     )
                     add(bananaObservationFromMetricBox(x, y, z, w, h, model = model, pose = pose))
                 }
@@ -142,6 +151,14 @@ internal data class LiveTrackingFrame(
     val people: List<TrackedPerson>,
     val receivedAtMs: Long,
     val inferMs: Long = 0L,
+    val hasPose3d: Boolean = false,
+)
+
+private data class LoadedBananaPipelines(
+    val inference: PipelinePackagePipeline,
+    val output: GlobalTensor,
+    val pose3d: PipelinePackagePipeline?,
+    val pose3dOutput: GlobalTensor?,
 )
 
 internal suspend fun trackPeople(
@@ -159,7 +176,7 @@ internal suspend fun trackPeople(
         while (!instance.ready) delay(100)
         true
     } == true) { "SpatialML service did not become ready" }
-    val (inference, output) = withContext(Dispatchers.Default) {
+    val loaded = withContext(Dispatchers.Default) {
         val session = checkNotNull(instance.createSession(
             SpatialMLSession.InitInfo(
                 imageWidth = 512,
@@ -171,28 +188,42 @@ internal suspend fun trackPeople(
             ),
         ))
         val bundle = session.loadPipelinePackageFromAssets("SpatialML/banana")
-        checkNotNull(bundle.pipelines["inference"]) to
-            checkNotNull(bundle.globalTensors["tracking_result"])
+        LoadedBananaPipelines(
+            inference = checkNotNull(bundle.pipelines["inference"]),
+            output = checkNotNull(bundle.globalTensors["tracking_result"]),
+            pose3d = bundle.pipelines["pose3d"],
+            pose3dOutput = bundle.globalTensors["pose3d_result"],
+        )
     }
-    Log.i("BananaMR", "people_pipeline_loaded max=$MAX_PEOPLE")
+    Log.i("BananaMR", "people_pipeline_loaded max=$MAX_PEOPLE pose3d=${loaded.pose3d != null}")
     status("正在寻找视野中的人")
     val tracker = PeopleTracker()
     var previousState: Pair<List<Int>, String>? = null
     while (true) {
+        val loopStartMs = SystemClock.elapsedRealtime()
         val submitNs = System.nanoTime()
-        val next = withContext(Dispatchers.Default) {
+        val (next, nextPose3d) = withContext(Dispatchers.Default) {
             checkNotNull(withTimeoutOrNull(1200) {
-                inference.pipeline.submit(inference.submitBindings, null, null)
-                output.readbackContentSuspend().use { content ->
+                val detectTask = loaded.inference.pipeline.submit(loaded.inference.submitBindings, null, null)
+                loaded.pose3d?.let { p3d ->
+                    p3d.pipeline.submit(p3d.submitBindings, null, detectTask)
+                }
+                delay(POST_SUBMIT_WAIT_MS)
+                val detValues = loaded.output.readbackContentSuspend().use { content ->
                     content[0 until TrackingReadback.VALUE_COUNT].asFloatArray()
                 }
+                val p3dValues = loaded.pose3dOutput?.readbackContentSuspend()?.use { content ->
+                    content[0 until Pose3DReadback.VALUE_COUNT].asFloatArray()
+                }
+                detValues to p3dValues
             }) { "Person result timed out" }
         }
         val doneNs = System.nanoTime()
         val inferMs = (doneNs - submitNs) / 1_000_000L
         val now = SystemClock.elapsedRealtime()
         val model = modelProvider()
-        val readback = TrackingReadback.decode(next, model)
+        val pose3dSlot = nextPose3d?.let(Pose3DReadback::decode)
+        val readback = TrackingReadback.decode(next, model, pose3dSlot)
         val headPose = poseHistory.at(submitNs - CAPTURE_TO_SUBMIT_OFFSET_NS)
         val people = if (headPose != null) {
             val stageObservations = readback.observations.map { obs ->
@@ -201,7 +232,7 @@ internal suspend fun trackPeople(
                 val stageRot = yawFacingHead(stagePos, headPose.position)
                 PersonObservation(stagePos, obs.scale, stageRot, obs.pose)
             }
-            tracker.update(stageObservations, now)
+            tracker.update(stageObservations, now, headPose.position)
         } else {
             emptyList()
         }
@@ -218,7 +249,8 @@ internal suspend fun trackPeople(
             status(message)
         }
         previousState = state
-        publish(LiveTrackingFrame(readback.candidateCount, readback.depthCount, people, now, inferMs))
-        yield()
+        publish(LiveTrackingFrame(readback.candidateCount, readback.depthCount, people, now, inferMs, pose3dSlot != null))
+        val remainingMs = MIN_PIPELINE_PERIOD_MS - (SystemClock.elapsedRealtime() - loopStartMs)
+        if (remainingMs > 0L) delay(remainingMs) else yield()
     }
 }

@@ -6,7 +6,7 @@ import kotlin.math.min
 internal const val MAX_PEOPLE = 8
 internal const val YOLO_INPUT_SIZE = 320
 internal const val YOLO_ANCHOR_COUNT = 2100
-internal const val YOLO_SCORE_THRESHOLD = 0.35f
+internal const val YOLO_SCORE_THRESHOLD = 0.24f
 internal const val YOLO_NMS_IOU_THRESHOLD = 0.45f
 
 internal data class YoloCandidate(

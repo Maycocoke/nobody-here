@@ -1,7 +1,12 @@
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
+const manifest = require("../app/src/main/assets/SpatialML/banana/manifest.json");
 const graph = require("../app/src/main/assets/SpatialML/banana/pipeline/inference.json");
+const pose3dGraph = require("../app/src/main/assets/SpatialML/banana/pipeline/pose3d.json");
 const [decodeAndSample, projectDepth] = graph.operators
+    .filter(op => op.type.includes("JAVASCRIPT"))
+    .map(op => op.attrs[0]);
+const [decodePose3d] = pose3dGraph.operators
     .filter(op => op.type.includes("JAVASCRIPT"))
     .map(op => op.attrs[0]);
 
@@ -30,10 +35,10 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     }
     putAnchor(yolo, 5, 26, 162, 24, 140, 0.88);
     putAnchor(yolo, 200, 160, 160, 4, 40, 0.95);
-    putAnchor(yolo, 201, 200, 160, 40, 140, 0.34);
+    putAnchor(yolo, 201, 200, 160, 40, 140, 0.22);
     putAnchor(yolo, 300, 2, 160, 60, 160, 0.96);
 
-    const uv = new Float32Array(48);
+    const uv = new Float32Array(80);
     const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
 
@@ -49,8 +54,8 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
 // Test 2: 3-point median depth, metric width/height, Y-up negation, partial missing depth, and 138-float pose passthrough.
 {
     const detected = new Float32Array(128);
-    const uv = new Float32Array(48);
-    const point = new Float32Array(72);
+    const uv = new Float32Array(80);
+    const point = new Float32Array(120);
     const cam = new Float32Array([400, 0, 256, 0, 400, 256, 0, 0, 1]);
 
     // Slot 0: centered at (256, 256), bbox 100x200 in 512px space + 11 pose angles
@@ -70,16 +75,21 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
 
     // Slot 1: 1 missing point, 1 background point (-5.0), 1 valid torso point (-2.0) -> closer middle (-2.0) wins
     detected.set([0.65, 128, 256, 80, 180, 0, 0, 0, 0.45, 0.45, 0.45, 0.45, 0.04, 0.04, 0.04, 0.04], 16);
-    uv.set([128, 256, 120, 256, 136, 256], 6);
-    point.set([-0.6, 0.0, -2.0], 9);
-    point.set([-1.5, 0.0, -5.0], 12);
+    uv.set([128, 256, 120, 256, 136, 256], 10);
+    point.set([-0.6, 0.0, -2.0], 15);
+    point.set([-1.5, 0.0, -5.0], 18);
 
     // Slot 2: detected candidate with all 3 depth points missing
     detected.set([0.50, 384, 256, 80, 180, 0, 0, 0, 0.45, 0.45, 0.45, 0.45, 0.04, 0.04, 0.04, 0.04], 32);
-    uv.set([384, 256, 376, 256, 392, 256], 12);
+    uv.set([384, 256, 376, 256, 392, 256], 20);
 
     const result = new Float32Array(138);
-    vm.runInNewContext(projectDepth, { point, detected, uv, cam, result });
+    const roi_affine = new Float32Array(6);
+    const roi_meta = new Float32Array(4);
+    vm.runInNewContext(projectDepth, { point, detected, uv, cam, result, roi_affine, roi_meta });
+    assert.equal(roi_meta[0], 0);
+    assert.ok(roi_meta[3] >= 256);
+    assert.ok(Math.abs(roi_affine[0] - 256 / roi_meta[3]) < 1e-4);
 
     assert.equal(result[136], 3);
     assert.equal(result[137], 2);
@@ -139,7 +149,7 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
         12: [71, 190, 0.90],   // rHip
     });
 
-    const uv = new Float32Array(48);
+    const uv = new Float32Array(80);
     const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
 
@@ -172,7 +182,7 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
         11: [172, 190, 0.85],
         12: [148, 190, 0.85],
     });
-    const uv = new Float32Array(48);
+    const uv = new Float32Array(80);
     const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
     assert.ok(detected[8] < 0.45, `expected relaxed upper arm, got ${detected[8]}`);
@@ -210,7 +220,7 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
         11: [270, 190, 0.85],
         12: [250, 190, 0.85],
     });
-    const uv = new Float32Array(48);
+    const uv = new Float32Array(80);
     const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
     assert.ok(detected[7] > 1.1, `expected right profile yaw > 1.1 rad, got ${detected[7]}`);
@@ -242,7 +252,7 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
         15: [296, 290, 0.92],  // lAnk
         16: [230, 290, 0.92],  // rAnk
     });
-    const uv = new Float32Array(48);
+    const uv = new Float32Array(80);
     const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
 
@@ -292,30 +302,59 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     // Person 2: Square chest-up bbox with all keypoints missing/low-conf -> still strictly isotropic.
     putAnchor(yolo, 30, 80, 160, 100, 100, 0.88, {});
 
-    const uv = new Float32Array(48);
+    // Person 3: Same as Person 1 without ankles, plus ankle crossing bottom fade zone (495 -> 480 -> 465) for continuity check.
+    putAnchor(yolo, 40, 260, 195, 80, 240, 0.85, {
+        0: [260, 42, 0.95],
+        5: [285, 80, 0.95],
+        6: [235, 80, 0.95],
+        11: [280, 195, 0.95],
+        12: [240, 195, 0.95],
+    });
+
+    const uv = new Float32Array(80);
     const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
 
-    // Person 0: isotropic scale from shoulder-to-hip ((296-144)/0.541 * 1.80/1.12 = 451.5), anchored around nose.x (457.6)
+    // Person 0: isotropic single-shoulder soft-blended scale
     const p0Cx = detected[1], p0W = detected[3], p0H = detected[4];
     const p0Sx = (p0W * 1.18) / 0.88;
     const p0Sy = (p0H * 1.12) / 1.80;
     assert.ok(Math.abs(p0Sx - p0Sy) < 1e-4, `expected isotropic single-shoulder scale, got ${p0Sx} vs ${p0Sy}`);
-    assert.ok(p0H > 420 && p0H < 485, `expected hip-to-shoulder height ~451.5, got ${p0H}`);
+    assert.ok(p0H > 430 && p0H < 560, `expected soft-blended height ~500, got ${p0H}`);
     assert.ok(Math.abs(p0Cx - 286 * 1.6) < 40, `expected single-shoulder cx anchored near nose.x (457.6), got ${p0Cx}`);
 
-    // Person 1 (slot 1 -> offset 16): clipped ankle ignored so scale uses hip tier ((312-128)/0.541 * 1.80/1.12 = 546.5)
-    const p1W = detected[19], p1H = detected[20];
+    // Person 1 (slot 1 -> offset 16) vs Person 3 (slot 3 -> offset 48): clipped ankle (y=508.8) has weight 0 -> exact match!
+    const p1W = detected[19], p1H = detected[20], p3H = detected[52];
     const p1Sx = (p1W * 1.18) / 0.88;
     const p1Sy = (p1H * 1.12) / 1.80;
     assert.ok(Math.abs(p1Sx - p1Sy) < 1e-4, `expected isotropic clipped-ankle fallback, got ${p1Sx} vs ${p1Sy}`);
-    assert.ok(Math.abs(p1H - ((312 - 128) / 0.541) * (1.80 / 1.12)) < 2.0, `expected hip-tier height ~546.5, got ${p1H}`);
+    assert.ok(Math.abs(p1H - p3H) < 1e-3, `expected clipped ankle weight=0 match without-ankle height (${p3H} vs ${p1H})`);
 
     // Person 2 (slot 2 -> offset 32): pure square bbox still yields isotropic sx == sy
     const p2W = detected[35], p2H = detected[36];
     const p2Sx = (p2W * 1.18) / 0.88;
     const p2Sy = (p2H * 1.12) / 1.80;
     assert.ok(Math.abs(p2Sx - p2Sy) < 1e-4, `expected isotropic pure-bbox fallback, got ${p2Sx} vs ${p2Sy}`);
+
+    // Continuity check across bottom edge fade zone (ankle moving smoothly 500 -> 490 -> 480 -> 465 in 512px space)
+    const heights = [312.5, 306.25, 300.0, 290.625].map((ank320) => {
+        const y2 = new Float32Array(56 * ANCHORS);
+        putAnchor(y2, 10, 160, 195, 80, 240, 0.92, {
+            0: [160, 42, 0.95],
+            5: [185, 80, 0.95],
+            6: [135, 80, 0.95],
+            11: [180, 195, 0.95],
+            12: [140, 195, 0.95],
+            15: [180, ank320, 0.90],
+            16: [140, ank320, 0.90],
+        });
+        const d2 = new Float32Array(128);
+        vm.runInNewContext(decodeAndSample, { yolo: y2, uv: new Float32Array(80), detected: d2 });
+        return d2[4];
+    });
+    for (let k = 1; k < heights.length; k++) {
+        assert.ok(Math.abs(heights[k] - heights[k - 1]) < 45, `expected smooth fade transition across edge, got ${heights}`);
+    }
 }
 
 // Test 8: Signed inward forearm angle and torsoRoll compensation on limbs.
@@ -340,7 +379,7 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
         15: [178, 285, 0.90],   // lAnk straight down (dx=0)
         16: [142, 285, 0.90],   // rAnk straight down (dx=0)
     });
-    const uv = new Float32Array(48);
+    const uv = new Float32Array(80);
     const detected = new Float32Array(128);
     vm.runInNewContext(decodeAndSample, { yolo, uv, detected });
 
@@ -356,4 +395,81 @@ function putAnchor(yolo, index, cxPx, cyPx, wPx, hPx, score, kps) {
     assert.ok(Math.abs(rThigh - torsoRoll) < 0.05, `expected vertical rightThigh to compensate torsoRoll (~${torsoRoll.toFixed(3)}), got ${rThigh}`);
 }
 
-console.log("3-point YOLO-pose decode, pose angle extraction, NMS, edge clamping, metric projection, and median depth passed.");
+// Test 9: Stereo shoulder-depth yaw fusion pulls monocular yaw toward physical stereo shoulder yaw when depth < 2.5m.
+{
+    const detected = new Float32Array(128);
+    const uv = new Float32Array(80);
+    const point = new Float32Array(120);
+    const cam = new Float32Array([400, 0, 256, 0, 400, 256, 0, 0, 1]);
+
+    // Monocular facingYawOffset = 0.20, right shoulder closer than left shoulder (rSh.z > lSh.z) -> stereo yaw ~ +pi/4 (0.785)
+    detected.set([0.92, 256, 256, 120, 260, 0.0, 0.0, 0.20, 0.45, 0.45, 0.45, 0.45, 0.04, 0.04, 0.04, 0.04], 0);
+    uv.set([256, 232, 246, 232, 266, 232, 286, 200, 226, 200], 0);
+    point.set([0.0, 0.0, -1.80, -0.04, 0.0, -1.80, 0.04, 0.0, -1.80, 0.14, 0.10, -1.94, -0.14, 0.10, -1.66], 0);
+
+    const result = new Float32Array(138);
+    const roi_affine = new Float32Array(6);
+    const roi_meta = new Float32Array(4);
+    vm.runInNewContext(projectDepth, { point, detected, uv, cam, result, roi_affine, roi_meta });
+    assert.ok(result[8] > 0.35 && result[8] < 0.78, `expected stereo shoulder yaw pull above 0.35, got ${result[8]}`);
+}
+
+// Test 10: BlazePose 3D pose3d.json decode, coordinate flip (Y-up, +Z toward camera), confidence gate, and dual-pipeline manifest consistency.
+{
+    assert.deepEqual(manifest.pipelines.map(p => p.id), ["inference", "pose3d"]);
+    for (const sharedName of ["vst_left", "pose3d_affine", "pose3d_meta"]) {
+        assert.equal(graph.tensors[sharedName].is_placeholder, true);
+        assert.equal(pose3dGraph.tensors[sharedName].is_placeholder, true);
+        assert.deepEqual(graph.tensors[sharedName].dimensions, pose3dGraph.tensors[sharedName].dimensions);
+    }
+
+    const lm2d = new Float32Array(195);
+    const conf = new Float32Array([0.92]);
+    const w3d = new Float32Array(117);
+    const meta = new Float32Array([2, 256, 256, 320]);
+    const out = new Float32Array(57);
+    // Hips (23, 24) at (0.1, 0, 0) & (-0.1, 0, 0); Shoulders (11, 12) at y=-0.52 (Y-down -> +0.52 Y-up) and tilted slightly forward (wz=-0.10 -> +0.10 Z)
+    w3d.set([0.1, 0, 0], 23 * 3);
+    w3d.set([-0.1, 0, 0], 24 * 3);
+    w3d.set([0.2, -0.52, -0.10], 11 * 3);
+    w3d.set([-0.2, -0.52, -0.10], 12 * 3);
+    w3d.set([0.08, -0.72, -0.22], 0 * 3); // Nose forward + slightly to viewer right (+X)
+    for (const mp of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) {
+        lm2d[mp * 5 + 3] = 2.0;
+        lm2d[mp * 5 + 4] = 2.0;
+    }
+    vm.runInNewContext(decodePose3d, { lm2d, conf, w3d, meta, out });
+    assert.equal(out[0], 2);
+    assert.ok(out[2] > 0.10, `expected forward torsoPitch > 0.10, got ${out[2]}`);
+    assert.ok(out[3] > 0.25, `expected positive headYaw when nose shifts +X, got ${out[3]}`);
+    // LSh joint (index 1 -> offset 5 + 4 = 9): y=+0.52, z=+0.10
+    assert.ok(Math.abs(out[10] - 0.52) < 1e-4);
+    assert.ok(Math.abs(out[11] - 0.10) < 1e-4);
+    assert.ok(out[12] > 0.85);
+
+    // Low confidence rejects cleanly
+    conf[0] = 0.15;
+    vm.runInNewContext(decodePose3d, { lm2d, conf, w3d, meta, out });
+    assert.equal(out[0], -1);
+}
+
+// Guard: SecureMR Operator_JSScripting treats uninitialized `var foo;` as tensor bindings.
+for (const [label, g] of [["inference.json", graph], ["pose3d.json", pose3dGraph]]) {
+    for (const op of g.operators) {
+        if (op.type !== "XR_SECURE_MR_OPERATOR_TYPE_JAVASCRIPT_PICO") continue;
+        const declaredTensors = new Set([
+            ...(op.inputs || []).map((t) => t.name),
+            ...(op.outputs || []).map((t) => t.name),
+        ]);
+        for (const line of op.attrs[0].split("\n")) {
+            const m = line.match(/^\s*var\s+([^=;]+);/);
+            if (m) {
+                for (const ident of m[1].split(",").map((s) => s.trim())) {
+                    assert.ok(declaredTensors.has(ident), `${label}: Uninitialized JS var "${ident}" is not a declared tensor binding`);
+                }
+            }
+        }
+    }
+}
+
+console.log("5-point YOLO-pose decode, stereo yaw fusion, pose3d decode, NMS, and median depth passed.");

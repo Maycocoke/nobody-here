@@ -209,8 +209,9 @@
   <header>
     <span class="title">BananaMR · 3D 骨骼姿态工作台</span>
     <div class="group">
-      <button id="btnEngine3d" class="active" title="RTMDet-nano 裁剪 + RTMW3D-L 全 3D 关键点">RTMDet + RTMW3D (真3D)</button>
-      <button id="btnEngine2d" title="YOLOv8n-pose 端侧 2D">YOLOv8n-pose (2D)</button>
+      <button id="btnEngine2d" class="active" title="YOLOv8n-pose 2D(X,Y) + BlazePose 3D(仅Z纵深，桌面替代真机双目) + 2-Bone IK">YOLOv8n(2D)+BlazePose(Z) (推荐)</button>
+      <button id="btnEngineBlaze3d" title="RTMDet-nano 裁剪 + MediaPipe BlazePose 3D full">BlazePose 3D</button>
+      <button id="btnEngine3d" title="RTMDet-nano 裁剪 + RTMW3D-L">RTMW3D-L</button>
     </div>
     <div class="group">
       <button id="btnModelRabbit" class="active">星黛紫兔</button>
@@ -275,9 +276,9 @@
       </div>
 
       <div class="card" style="font-size:12px; color:var(--muted); line-height:1.5;">
-        真 3D 管线与对比基线：<br/>
-        • 真3D：<code>rtmdet-n-person.onnx</code> 裁剪 + <code>rtmw3d-l-fp16.onnx</code> 全 3D 驱动<br/>
-        • 2D基线：<code>person_yolov8n_pose_320.tflite</code> + <code>inference.json</code>
+        混合测试管线与对比基线：<br/>
+        • 默认混合（桌面模拟真机双目）：<code>YOLOv8n-pose</code> 精准 2D(X,Y) + <code>BlazePose 3D</code> 仅取纵深 Z + 全身 2-Bone IK + One-Euro<br/>
+        • 独立3D对比：<code>BlazePose 3D</code> / <code>RTMW3D-L</code>
       </div>
     </aside>
   </main>
@@ -328,7 +329,7 @@
     const chkMirror = document.getElementById("chkMirror");
     const btnPause = document.getElementById("btnPause");
 
-    let engineMode = "3d"; // "3d" (RTMDet+RTMW3D) | "2d" (YOLOv8n-pose)
+    let engineMode = "2d"; // "2d" (YOLOv8n + 2-Bone IK) | "blaze3d" | "3d"
     let activeModel = "rabbit"; // "rabbit" | "penguin"
     let runOp1 = null;
     let sourceMode = "image"; // "image" | "video" | "webcam"
@@ -413,12 +414,16 @@
     };
 
     function syncEngineModeUi() {
+      document.getElementById("btnEngineBlaze3d").classList.toggle("active", engineMode === "blaze3d");
       document.getElementById("btnEngine3d").classList.toggle("active", engineMode === "3d");
       document.getElementById("btnEngine2d").classList.toggle("active", engineMode === "2d");
-      smoothed.initialized = false;
-      smoothed.kp3d = null;
+      resetFilters();
       syncActiveModelVisibility();
     }
+    document.getElementById("btnEngineBlaze3d").addEventListener("click", () => {
+      engineMode = "blaze3d";
+      syncEngineModeUi();
+    });
     document.getElementById("btnEngine3d").addEventListener("click", () => {
       engineMode = "3d";
       syncEngineModeUi();
@@ -433,7 +438,7 @@
       if (penguinRig.root) penguinRig.root.visible = activeModel === "penguin";
       document.getElementById("btnModelRabbit").classList.toggle("active", activeModel === "rabbit");
       document.getElementById("btnModelPenguin").classList.toggle("active", activeModel === "penguin");
-      const engLabel = engineMode === "3d" ? "RTMDet+RTMW3D 真3D" : "YOLOv8n 2D";
+      const engLabel = engineMode === "2d" ? "YOLOv8n(XY)+Blaze(Z)+IK" : (engineMode === "blaze3d" ? "BlazePose 3D+IK" : "RTMW3D-L");
       document.getElementById("badge3d").textContent = activeModel === "rabbit"
         ? `3D 星黛紫兔（${engLabel}，15 骨骼蒙皮，左键拖拽旋转视野）`
         : `3D 企鹅（${engLabel}，4 段关节，左键拖拽旋转视野）`;
@@ -598,41 +603,111 @@
       return kps;
     }
 
+    // --- One-Euro dynamic smoothing ---
+    class OneEuroFilter {
+      constructor(minCutoff = 1.4, beta = 0.06, dCutoff = 1.0) {
+        this.minCutoff = minCutoff;
+        this.beta = beta;
+        this.dCutoff = dCutoff;
+        this.xPrev = null;
+        this.dxPrev = 0;
+        this.tPrev = null;
+      }
+      _alpha(cutoff, dt) {
+        const tau = 1.0 / (2 * Math.PI * cutoff);
+        return 1.0 / (1.0 + tau / dt);
+      }
+      filter(x, tSec) {
+        if (this.tPrev === null || this.xPrev === null) {
+          this.xPrev = x;
+          this.dxPrev = 0;
+          this.tPrev = tSec;
+          return x;
+        }
+        const dt = Math.max(1 / 120, Math.min(0.25, tSec - this.tPrev));
+        this.tPrev = tSec;
+        const dx = (x - this.xPrev) / dt;
+        const edx = this.dxPrev + (dx - this.dxPrev) * this._alpha(this.dCutoff, dt);
+        this.dxPrev = edx;
+        const cutoff = this.minCutoff + this.beta * Math.abs(edx);
+        const out = this.xPrev + (x - this.xPrev) * this._alpha(cutoff, dt);
+        this.xPrev = out;
+        return out;
+      }
+    }
+
+    const oeBank = new Map();
+    function oeFilter(key, val, tSec, minCutoff = 1.4, beta = 0.06) {
+      let f = oeBank.get(key);
+      if (!f) {
+        f = new OneEuroFilter(minCutoff, beta, 1.0);
+        oeBank.set(key, f);
+      } else {
+        f.minCutoff = minCutoff;
+        f.beta = beta;
+      }
+      return f.filter(val, tSec);
+    }
+    function resetFilters() {
+      smoothed.initialized = false;
+      smoothed.kp3d = null;
+      oeBank.clear();
+      _boneDirCache.clear();
+    }
+
     function updateSmoothed(obs) {
       if (!obs) return null;
+      const tSec = performance.now() * 0.001;
       if (!chkSmooth.checked || !smoothed.initialized) {
+        oeBank.clear();
         Object.assign(smoothed, obs, {
           initialized: true,
           kp3d: obs.kp3d ? obs.kp3d.map((p) => ({ ...p })) : null,
         });
+        for (const k of ["cx", "cy", "w", "h", "torsoRoll", "torsoPitch", "headRoll", "headYaw", "headPitch",
+          "leftArmAngle", "rightArmAngle", "leftForearmAngle", "rightForearmAngle",
+          "leftThighAngle", "rightThighAngle", "leftShinAngle", "rightShinAngle"]) {
+          oeFilter(k, smoothed[k] || 0, tSec);
+        }
+        oeFilter("yawSin", Math.sin(smoothed.facingYawOffset), tSec, 1.2, 0.04);
+        oeFilter("yawCos", Math.cos(smoothed.facingYawOffset), tSec, 1.2, 0.04);
+        if (smoothed.kp3d) {
+          smoothed.kp3d.forEach((p, i) => {
+            oeFilter(`kx${i}`, p.x, tSec, 2.5, 4.5);
+            oeFilter(`ky${i}`, p.y, tSec, 2.5, 4.5);
+            oeFilter(`kz${i}`, p.z, tSec, 1.5, 2.0);
+          });
+        }
         return smoothed;
       }
-      const lerp = (a, b, t) => a + (b - a) * t;
-      const clampStep = (cur, target) => Math.max(cur * 0.82, Math.min(cur * 1.22, target));
-      smoothed.cx = lerp(smoothed.cx, obs.cx, 0.45);
-      smoothed.cy = lerp(smoothed.cy, obs.cy, 0.45);
-      smoothed.w = lerp(smoothed.w, clampStep(smoothed.w, obs.w), 0.22);
-      smoothed.h = lerp(smoothed.h, clampStep(smoothed.h, obs.h), 0.22);
-      smoothed.torsoRoll = lerp(smoothed.torsoRoll, obs.torsoRoll, 0.45);
-      smoothed.torsoPitch = lerp(smoothed.torsoPitch || 0, obs.torsoPitch || 0, 0.35);
-      smoothed.headRoll = lerp(smoothed.headRoll, obs.headRoll, 0.45);
-      smoothed.headYaw = lerp(smoothed.headYaw || 0, obs.headYaw || 0, 0.45);
-      smoothed.headPitch = lerp(smoothed.headPitch || 0, obs.headPitch || 0, 0.40);
+      const clampScale = (cur, target) => {
+        const rel = cur > 1 ? Math.abs(target - cur) / cur : 1;
+        const db = rel < 0.008 ? cur : target;
+        return Math.max(cur * 0.88, Math.min(cur * 1.12, db));
+      };
+      smoothed.cx = oeFilter("cx", obs.cx, tSec, 1.6, 0.05);
+      smoothed.cy = oeFilter("cy", obs.cy, tSec, 1.6, 0.05);
+      smoothed.w = oeFilter("w", clampScale(smoothed.w, obs.w), tSec, 1.2, 0.03);
+      smoothed.h = oeFilter("h", clampScale(smoothed.h, obs.h), tSec, 1.2, 0.03);
+      smoothed.torsoRoll = oeFilter("torsoRoll", obs.torsoRoll, tSec, 1.4, 0.05);
+      smoothed.torsoPitch = oeFilter("torsoPitch", obs.torsoPitch || 0, tSec, 1.1, 0.03);
+      smoothed.headRoll = oeFilter("headRoll", obs.headRoll, tSec, 1.6, 0.06);
+      smoothed.headYaw = oeFilter("headYaw", obs.headYaw || 0, tSec, 1.4, 0.05);
+      smoothed.headPitch = oeFilter("headPitch", obs.headPitch || 0, tSec, 1.2, 0.04);
       smoothed.hipsValid = obs.hipsValid !== false;
-      const yawDiff = Math.atan2(
-        Math.sin(obs.facingYawOffset - smoothed.facingYawOffset),
-        Math.cos(obs.facingYawOffset - smoothed.facingYawOffset)
-      );
-      const rawYaw = smoothed.facingYawOffset + yawDiff * 0.48;
-      smoothed.facingYawOffset = Math.atan2(Math.sin(rawYaw), Math.cos(rawYaw));
-      smoothed.leftArmAngle = lerp(smoothed.leftArmAngle, obs.leftArmAngle, 0.62);
-      smoothed.rightArmAngle = lerp(smoothed.rightArmAngle, obs.rightArmAngle, 0.62);
-      smoothed.leftForearmAngle = lerp(smoothed.leftForearmAngle, obs.leftForearmAngle, 0.62);
-      smoothed.rightForearmAngle = lerp(smoothed.rightForearmAngle, obs.rightForearmAngle, 0.62);
-      smoothed.leftThighAngle = lerp(smoothed.leftThighAngle, obs.leftThighAngle, 0.50);
-      smoothed.rightThighAngle = lerp(smoothed.rightThighAngle, obs.rightThighAngle, 0.50);
-      smoothed.leftShinAngle = lerp(smoothed.leftShinAngle, obs.leftShinAngle, 0.50);
-      smoothed.rightShinAngle = lerp(smoothed.rightShinAngle, obs.rightShinAngle, 0.50);
+      smoothed.anklesValid = obs.anklesValid !== false;
+      smoothed.kpMin = obs.kpMin || 0.25;
+      const ys = oeFilter("yawSin", Math.sin(obs.facingYawOffset), tSec, 1.2, 0.04);
+      const yc = oeFilter("yawCos", Math.cos(obs.facingYawOffset), tSec, 1.2, 0.04);
+      smoothed.facingYawOffset = Math.atan2(ys, yc);
+      smoothed.leftArmAngle = oeFilter("leftArmAngle", obs.leftArmAngle, tSec, 2.0, 0.08);
+      smoothed.rightArmAngle = oeFilter("rightArmAngle", obs.rightArmAngle, tSec, 2.0, 0.08);
+      smoothed.leftForearmAngle = oeFilter("leftForearmAngle", obs.leftForearmAngle, tSec, 2.0, 0.08);
+      smoothed.rightForearmAngle = oeFilter("rightForearmAngle", obs.rightForearmAngle, tSec, 2.0, 0.08);
+      smoothed.leftThighAngle = oeFilter("leftThighAngle", obs.leftThighAngle, tSec, 1.6, 0.06);
+      smoothed.rightThighAngle = oeFilter("rightThighAngle", obs.rightThighAngle, tSec, 1.6, 0.06);
+      smoothed.leftShinAngle = oeFilter("leftShinAngle", obs.leftShinAngle, tSec, 1.6, 0.06);
+      smoothed.rightShinAngle = oeFilter("rightShinAngle", obs.rightShinAngle, tSec, 1.6, 0.06);
       if (obs.kp3d) {
         if (!smoothed.kp3d || smoothed.kp3d.length !== obs.kp3d.length) {
           smoothed.kp3d = obs.kp3d.map((p) => ({ ...p }));
@@ -640,10 +715,9 @@
           for (let i = 0; i < obs.kp3d.length; i++) {
             const sp = smoothed.kp3d[i];
             const tp = obs.kp3d[i];
-            const t = tp.c > 0.25 ? 0.52 : 0.20;
-            sp.x = lerp(sp.x, tp.x, t);
-            sp.y = lerp(sp.y, tp.y, t);
-            sp.z = lerp(sp.z, tp.z, 0.42);
+            sp.x = oeFilter(`kx${i}`, tp.x, tSec, 2.5, 4.5);
+            sp.y = oeFilter(`ky${i}`, tp.y, tSec, 2.5, 4.5);
+            sp.z = oeFilter(`kz${i}`, tp.z, tSec, 1.5, 2.0);
             sp.c = tp.c;
           }
         }
@@ -665,6 +739,7 @@
     const _vBindDir = new THREE.Vector3();
     const _qParentInv = new THREE.Quaternion();
     const _curWorld = {};
+    const _boneDirCache = new Map();
 
     function rotateRabbitBoneRigZ(name, deltaRigZ) {
       const key = normBone(name);
@@ -677,13 +752,23 @@
       b.quaternion.copy(_qBoneDelta).multiply(bind);
     }
 
-    function aimRabbitBone3D(name, parentName, worldDir) {
+    function aimRabbitBone3D(name, parentName, worldDir, nowMs = performance.now()) {
       const key = normBone(name);
       const pKey = normBone(parentName);
       const b = rabbitRig.bones[key];
       const bind = rabbitRig.bindLocal[key];
       const pWorld = _curWorld[pKey];
       if (!b || !bind || !pWorld) return;
+      if (worldDir) {
+        _boneDirCache.set(key, { dir: worldDir.clone(), t: nowMs });
+      } else {
+        const cached = _boneDirCache.get(key);
+        if (cached && nowMs - cached.t <= 150) {
+          worldDir = cached.dir;
+        } else {
+          _boneDirCache.delete(key);
+        }
+      }
       if (!worldDir) {
         b.quaternion.copy(bind);
         _curWorld[key] = (_curWorld[key] || new THREE.Quaternion()).copy(pWorld).multiply(bind);
@@ -697,9 +782,9 @@
       _curWorld[key] = (_curWorld[key] || new THREE.Quaternion()).copy(pWorld).multiply(b.quaternion);
     }
 
-    function segWorldDir3D(kp3d, iA, iB, expectedLenM = 0.28, minLen = 0.04) {
+    function segDeltaClamped(kp3d, iA, iB, expectedLenM = 0.28, minLen = 0.03, kpMin = 0.25) {
       const a = kp3d[iA], b = kp3d[iB];
-      if (!a || !b || a.c < 0.25 || b.c < 0.25) return null;
+      if (!a || !b || a.c < kpMin || b.c < kpMin) return null;
       const dx = b.x - a.x, dy = b.y - a.y, rawDz = b.z - a.z;
       const len2d = Math.hypot(dx, dy);
       const foreshort = Math.max(0, Math.min(1, (0.88 - len2d / expectedLenM) / 0.35));
@@ -708,7 +793,44 @@
       const dz = Math.max(-maxDz, Math.min(maxDz, rawDz * zWeight));
       const len = Math.hypot(dx, dy, dz);
       if (len < minLen) return null;
-      return new THREE.Vector3(dx / len, dy / len, dz / len);
+      return new THREE.Vector3(dx, dy, dz);
+    }
+
+    function solve2BoneIK(kp3d, rootIdx, midIdx, endIdx, L1, L2, expUp, expLo, fallbackPoleWorld, kpMin = 0.25) {
+      const vUp = segDeltaClamped(kp3d, rootIdx, midIdx, expUp, 0.03, kpMin);
+      const vLo = segDeltaClamped(kp3d, midIdx, endIdx, expLo, 0.03, kpMin);
+      if (vUp && vLo) {
+        return { upperDir: vUp.clone().normalize(), lowerDir: vLo.clone().normalize() };
+      }
+      if (vUp && !vLo) {
+        return { upperDir: vUp.clone().normalize(), lowerDir: null };
+      }
+
+      // Middle joint occluded: reconstruct elbow/knee bend via 2-Bone IK from root->end
+      const direct = segDeltaClamped(kp3d, rootIdx, endIdx, expUp + expLo, 0.03, kpMin);
+      if (!direct) return { upperDir: null, lowerDir: null };
+      const rawD = direct.length();
+      if (rawD < 0.03) return { upperDir: null, lowerDir: null };
+      const targetDir = direct.clone().divideScalar(rawD);
+      const scale = (L1 + L2) / (expUp + expLo);
+      const d = Math.max(Math.abs(L1 - L2) + 0.02, Math.min(L1 + L2 - 0.005, rawD * scale));
+
+      let poleDir = null;
+      if (fallbackPoleWorld) {
+        const fp = fallbackPoleWorld.clone().addScaledVector(targetDir, -fallbackPoleWorld.dot(targetDir));
+        if (fp.length() > 0.01) poleDir = fp.normalize();
+      }
+      if (!poleDir) {
+        poleDir = Math.abs(targetDir.z) < 0.8
+          ? new THREE.Vector3(0, 0, -1).addScaledVector(targetDir, targetDir.z).normalize()
+          : new THREE.Vector3(1, 0, 0).addScaledVector(targetDir, -targetDir.x).normalize();
+      }
+
+      const cosA = Math.max(-1, Math.min(1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d)));
+      const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+      const upperDir = targetDir.clone().multiplyScalar(cosA).addScaledVector(poleDir, sinA).normalize();
+      const lowerDir = targetDir.clone().multiplyScalar(d).addScaledVector(upperDir, -L1).normalize();
+      return { upperDir, lowerDir };
     }
 
     function applyRabbitPose3D(pose) {
@@ -737,28 +859,36 @@
         headBone.quaternion.copy(qYaw).multiply(qTorso).multiply(qPitch).multiply(headBind);
       }
 
-      // Left / Right Arm 3D chains (UpperArm -> Forearm, foreshortening-gated Z)
-      const lUpDir = segWorldDir3D(kp3d, 5, 7, 0.28) || segWorldDir3D(kp3d, 5, 9, 0.50);
-      const lFoDir = segWorldDir3D(kp3d, 7, 9, 0.25);
-      aimRabbitBone3D("UpperArm.L", "Chest", lUpDir);
-      aimRabbitBone3D("Forearm.L", "UpperArm.L", lFoDir);
+      // Anatomical pole fallbacks transformed by rootQuat (elbows bend back-outward, knees bend forward)
+      const poleElbowL = new THREE.Vector3(0.35, -0.25, -0.90).applyQuaternion(rootQuat).normalize();
+      const poleElbowR = new THREE.Vector3(-0.35, -0.25, -0.90).applyQuaternion(rootQuat).normalize();
+      const poleKneeL = new THREE.Vector3(0.15, 0.0, 1.0).applyQuaternion(rootQuat).normalize();
+      const poleKneeR = new THREE.Vector3(-0.15, 0.0, 1.0).applyQuaternion(rootQuat).normalize();
 
-      const rUpDir = segWorldDir3D(kp3d, 6, 8, 0.28) || segWorldDir3D(kp3d, 6, 10, 0.50);
-      const rFoDir = segWorldDir3D(kp3d, 8, 10, 0.25);
-      aimRabbitBone3D("UpperArm.R", "Chest", rUpDir);
-      aimRabbitBone3D("Forearm.R", "UpperArm.R", rFoDir);
+      // Left / Right Arm 2-Bone IK (rabbit upper=0.313m, forearm=0.260m)
+      const nowMs = performance.now();
+      const kpMin = pose.kpMin || 0.25;
+      const lArmIK = solve2BoneIK(kp3d, 5, 7, 9, 0.313, 0.260, 0.28, 0.25, poleElbowL, kpMin);
+      aimRabbitBone3D("UpperArm.L", "Chest", lArmIK.upperDir, nowMs);
+      aimRabbitBone3D("Forearm.L", "UpperArm.L", lArmIK.lowerDir, nowMs);
 
-      // Left / Right Leg 3D chains (disabled in half-body views when hips are hallucinated)
-      const legsActive = pose.hipsValid !== false;
-      const lThDir = legsActive ? (segWorldDir3D(kp3d, 11, 13, 0.40) || segWorldDir3D(kp3d, 11, 15, 0.78)) : null;
-      const lShDir = legsActive ? segWorldDir3D(kp3d, 13, 15, 0.38) : null;
-      aimRabbitBone3D("Thigh.L", "Hips", lThDir);
-      aimRabbitBone3D("Shin.L", "Thigh.L", lShDir);
+      const rArmIK = solve2BoneIK(kp3d, 6, 8, 10, 0.313, 0.260, 0.28, 0.25, poleElbowR, kpMin);
+      aimRabbitBone3D("UpperArm.R", "Chest", rArmIK.upperDir, nowMs);
+      aimRabbitBone3D("Forearm.R", "UpperArm.R", rArmIK.lowerDir, nowMs);
 
-      const rThDir = legsActive ? (segWorldDir3D(kp3d, 12, 14, 0.40) || segWorldDir3D(kp3d, 12, 16, 0.78)) : null;
-      const rShDir = legsActive ? segWorldDir3D(kp3d, 14, 16, 0.38) : null;
-      aimRabbitBone3D("Thigh.R", "Hips", rThDir);
-      aimRabbitBone3D("Shin.R", "Thigh.R", rShDir);
+      // Left / Right Leg 2-Bone IK (disabled in half-body views when hips/ankles are invalid)
+      const legsActive = pose.hipsValid !== false && pose.anklesValid !== false;
+      const lLegIK = legsActive
+        ? solve2BoneIK(kp3d, 11, 13, 15, 0.279, 0.251, 0.40, 0.38, poleKneeL, kpMin)
+        : { upperDir: null, lowerDir: null };
+      aimRabbitBone3D("Thigh.L", "Hips", lLegIK.upperDir, nowMs);
+      aimRabbitBone3D("Shin.L", "Thigh.L", lLegIK.lowerDir, nowMs);
+
+      const rLegIK = legsActive
+        ? solve2BoneIK(kp3d, 12, 14, 16, 0.279, 0.251, 0.40, 0.38, poleKneeR, kpMin)
+        : { upperDir: null, lowerDir: null };
+      aimRabbitBone3D("Thigh.R", "Hips", rLegIK.upperDir, nowMs);
+      aimRabbitBone3D("Shin.R", "Thigh.R", rLegIK.lowerDir, nowMs);
     }
 
     function applyRigPose(pose) {
@@ -895,17 +1025,12 @@
       headRoll = clamp(headRoll, torsoRoll - 0.45, torsoRoll + 0.45);
 
       let headYaw = 0;
-      let headPitch = 0;
+      const headPitch = 0;
       const faceSpan = Math.max(18, (res.humanPxPerM || res.pxPerUnit || 200) * 0.14);
       if (nose.c > 0.35 && (lEar.c > 0.25 || rEar.c > 0.25)) {
         const earMidX = (lEar.c > 0.25 && rEar.c > 0.25) ? 0.5 * (lEar.x + rEar.x) : (lEar.c > 0.25 ? lEar.x : rEar.x);
         const worldHeadYaw = clamp(((nose.x - earMidX) / faceSpan) * 0.70, -0.85, 0.85);
         headYaw = clamp(worldHeadYaw - facingYawOffset, -0.55, 0.55);
-      }
-      if ((lEye.c > 0.25 || rEye.c > 0.25) && (lEar.c > 0.25 || rEar.c > 0.25)) {
-        const eyeMidY = (lEye.c > 0.25 && rEye.c > 0.25) ? 0.5 * (lEye.y + rEye.y) : (lEye.c > 0.25 ? lEye.y : rEye.y);
-        const earMidY = (lEar.c > 0.25 && rEar.c > 0.25) ? 0.5 * (lEar.y + rEar.y) : (lEar.c > 0.25 ? lEar.y : rEar.y);
-        headPitch = clamp(((eyeMidY - earMidY) / faceSpan) * 0.40, -0.22, 0.22);
       }
 
       const outL = cosYaw >= 0 ? 1 : -1, outR = -outL;
@@ -934,6 +1059,8 @@
         cx: res.anchor.cx, cy: res.anchor.cy, w: res.anchor.w, h: res.anchor.h,
         bbox: res.bbox,
         hipsValid,
+        anklesValid: Boolean(res.anklesValid),
+        kpMin: res.kpMin || 0.25,
         torsoRoll, torsoPitch, headRoll, headYaw, headPitch, facingYawOffset,
         leftArmAngle: lUp,
         rightArmAngle: rUp,
@@ -1040,7 +1167,7 @@
       const cm = (m) => `${m >= 0 ? "+" : ""}${(m * 100).toFixed(0)}`;
       document.getElementById("mScore").textContent = obs ? obs.score.toFixed(2) : "—";
       document.getElementById("mInfer").textContent = lastInferMs
-        ? (engineMode === "3d" ? `${lastDetMs.toFixed(0)}+${lastPoseMs.toFixed(0)} ms` : `${lastInferMs.toFixed(1)} ms`)
+        ? ((lastDetMs > 0 || lastPoseMs > 0) ? `${lastDetMs.toFixed(0)}+${lastPoseMs.toFixed(0)} ms` : `${lastInferMs.toFixed(1)} ms`)
         : "—";
       document.getElementById("mFps").textContent = `${fpsCounter.value.toFixed(1)}`;
       document.getElementById("mYaw").textContent = obs ? deg(obs.facingYawOffset) : "—";
@@ -1079,7 +1206,7 @@
       inferBusy = true;
       try {
         const mirror = sourceMode === "webcam" && chkMirror.checked;
-        const targetSize = engineMode === "3d" ? 512 : 320;
+        const targetSize = 512;
         if (inferCanvas.width !== targetSize || inferCanvas.height !== targetSize) {
           inferCanvas.width = targetSize;
           inferCanvas.height = targetSize;
@@ -1091,8 +1218,9 @@
         let kps = null;
         let uv = null;
 
-        if (engineMode === "3d") {
-          const res = await fetch("/api/infer3d", { method: "POST", body: blob });
+        if (engineMode === "blaze3d" || engineMode === "3d") {
+          const url = engineMode === "blaze3d" ? "/api/infer_blaze3d" : "/api/infer3d";
+          const res = await fetch(url, { method: "POST", body: blob });
           if (!res.ok) throw new Error(await res.text());
           const data = await res.json();
           lastDetMs = data.detMs || 0;
@@ -1103,9 +1231,13 @@
             obs = deriveObsFrom3d(data);
           }
         } else {
-          const res = await fetch("/api/infer", { method: "POST", body: blob });
+          const res = await fetch("/api/infer?with_z=1", { method: "POST", body: blob });
           if (!res.ok) throw new Error(await res.text());
+          lastDetMs = parseFloat(res.headers.get("X-Yolo-Ms") || "0");
+          lastPoseMs = parseFloat(res.headers.get("X-Blaze-Ms") || "0");
           lastInferMs = parseFloat(res.headers.get("X-Infer-Ms") || "0");
+          const zHeader = res.headers.get("X-Blaze-Z");
+          const blazeZ = zHeader ? zHeader.split(",").map(Number) : null;
           const buf = await res.arrayBuffer();
           const yolo = new Float32Array(buf);
           uv = new Float32Array(48);
@@ -1124,6 +1256,47 @@
               leftShinAngle: detected[14], rightShinAngle: detected[15],
             };
             kps = extractTopAnchorKps(yolo, score, obs.cx, obs.cy);
+            if (kps) {
+              const kpIn = (k) => k && k.c > 0.25 && k.x > 20 && k.x < 492 && k.y > 20 && k.y < 492;
+              const lH = kps[11], rH = kps[12], lA = kps[15], rA = kps[16];
+              const hipsValid = kpIn(lH) || kpIn(rH);
+              const anklesValid = kpIn(lA) || kpIn(rA);
+              const pxPerUnit = (obs.h * 1.12) / 1.80;
+              const humanPxPerM = Math.max(20, pxPerUnit * 1.12);
+              const rootX = (kpIn(lH) && kpIn(rH)) ? 0.5 * (lH.x + rH.x) : (kpIn(lH) ? lH.x : (kpIn(rH) ? rH.x : obs.cx));
+              const rootY = (kpIn(lH) && kpIn(rH)) ? 0.5 * (lH.y + rH.y) : (kpIn(lH) ? lH.y : (kpIn(rH) ? rH.y : (obs.cy + 0.12 * pxPerUnit)));
+              obs.kp3d = kps.map((k, idx) => ({
+                x: (k.x - rootX) / humanPxPerM,
+                y: -(k.y - rootY) / humanPxPerM,
+                z: (blazeZ && Number.isFinite(blazeZ[idx])) ? blazeZ[idx] : 0,
+                c: k.c,
+              }));
+              obs.hipsValid = hipsValid;
+              obs.anklesValid = anklesValid;
+              obs.kpMin = 0.25;
+              obs.headPitch = 0;
+              let torsoPitch = 0;
+              if (hipsValid && obs.kp3d[5].c > 0.25 && obs.kp3d[6].c > 0.25) {
+                const shMidY = 0.5 * (obs.kp3d[5].y + obs.kp3d[6].y);
+                const shMidZ = 0.5 * (obs.kp3d[5].z + obs.kp3d[6].z);
+                const hipMidY = 0.5 * (obs.kp3d[11].y + obs.kp3d[12].y);
+                const hipMidZ = 0.5 * (obs.kp3d[11].z + obs.kp3d[12].z);
+                const spZ = shMidZ - hipMidZ;
+                const spY = Math.max(0.10, shMidY - hipMidY);
+                const zDead = Math.sign(spZ) * Math.max(0, Math.abs(spZ) - 0.06);
+                torsoPitch = Math.max(-0.35, Math.min(0.35, Math.atan2(zDead, spY)));
+              }
+              obs.torsoPitch = torsoPitch;
+              const nose = kps[0], lEar = kps[3], rEar = kps[4];
+              const faceSpan = Math.max(18, humanPxPerM * 0.14);
+              let headYaw = 0;
+              if (nose.c > 0.35 && (lEar.c > 0.25 || rEar.c > 0.25)) {
+                const earMidX = (lEar.c > 0.25 && rEar.c > 0.25) ? 0.5 * (lEar.x + rEar.x) : (lEar.c > 0.25 ? lEar.x : rEar.x);
+                const wYaw = Math.max(-0.85, Math.min(0.85, ((nose.x - earMidX) / faceSpan) * 0.70));
+                headYaw = Math.max(-0.55, Math.min(0.55, wYaw - obs.facingYawOffset));
+              }
+              obs.headYaw = headYaw;
+            }
           }
         }
 
@@ -1139,8 +1312,9 @@
           fpsCounter.frames = 0;
           fpsCounter.lastAt = now;
         }
+        const engTag = engineMode === "2d" ? "YOLOv8n+BlazePose Z" : (engineMode === "blaze3d" ? "BlazePose 3D+IK" : "RTMDet+RTMW3D");
         statusBar.textContent = obs
-          ? `实时追踪中 (${engineMode === "3d" ? "RTMDet+RTMW3D" : "YOLOv8n"} · ${lastInferMs.toFixed(0)} ms)`
+          ? `实时追踪中 (${engTag} · ${lastInferMs.toFixed(0)} ms)`
           : "未检出人体";
       } catch (err) {
         statusBar.textContent = `错误: ${err.message}`;
@@ -1165,7 +1339,7 @@
       }
       hiddenVideo.pause();
       hiddenVideo.srcObject = null;
-      smoothed.initialized = false;
+      resetFilters();
     }
 
     function setActiveBtn(id) {

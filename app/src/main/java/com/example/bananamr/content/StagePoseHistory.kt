@@ -76,6 +76,11 @@ internal fun yawFacingHead(targetWorld: Vector3, headWorld: Vector3): Quat {
     return Quat(0f, sin(halfYaw), 0f, cos(halfYaw))
 }
 
+internal fun quatFromAxisX(angleRad: Float): Quat {
+    val half = 0.5f * angleRad
+    return Quat(sin(half), 0f, 0f, cos(half))
+}
+
 internal fun quatFromAxisY(angleRad: Float): Quat {
     val half = 0.5f * angleRad
     return Quat(0f, sin(half), 0f, cos(half))

@@ -22,6 +22,7 @@ WORKBENCH_DIR = Path(__file__).resolve().parent
 if str(WORKBENCH_DIR) not in sys.path:
     sys.path.insert(0, str(WORKBENCH_DIR))
 
+from blazepose3d_engine import BlazePose3dEngine
 from rtmw3d_engine import Rtmw3dEngine
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -74,7 +75,7 @@ def resolve_safe(base_dir: Path, rel_path: str) -> Path | None:
     return None
 
 
-def make_handler(engine2d: PoseEngine, engine3d: Rtmw3dEngine):
+def make_handler(engine2d: PoseEngine, engine3d: Rtmw3dEngine, blaze3d: BlazePose3dEngine):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -128,7 +129,7 @@ def make_handler(engine2d: PoseEngine, engine3d: Rtmw3dEngine):
             if path in ("/", "/index.html"):
                 self._serve_file(WORKBENCH_DIR / "index.html")
             elif path == "/api/status":
-                payload = json.dumps({"ok": True, "engines": ["rtmw3d", "yolov8n"]}).encode("utf-8")
+                payload = json.dumps({"ok": True, "engines": ["blazepose3d", "rtmw3d", "yolov8n"]}).encode("utf-8")
                 self._send_bytes(HTTPStatus.OK, payload, "application/json")
             elif path.startswith("/assets/"):
                 self._serve_file(resolve_safe(ASSETS_DIR, path[len("/assets/"):]))
@@ -138,8 +139,8 @@ def make_handler(engine2d: PoseEngine, engine3d: Rtmw3dEngine):
                 self._send_bytes(HTTPStatus.NOT_FOUND, b"Not found", "text/plain; charset=utf-8")
 
         def do_POST(self) -> None:
-            path = self.path.split("?", 1)[0]
-            if path not in ("/api/infer", "/api/infer3d"):
+            path, _, query = self.path.partition("?")
+            if path not in ("/api/infer", "/api/infer3d", "/api/infer_blaze3d"):
                 self._send_bytes(HTTPStatus.NOT_FOUND, b"Not found", "text/plain; charset=utf-8")
                 return
             length = int(self.headers.get("Content-Length") or "0")
@@ -148,8 +149,8 @@ def make_handler(engine2d: PoseEngine, engine3d: Rtmw3dEngine):
                 return
             body = self.rfile.read(length)
             try:
-                if path == "/api/infer3d":
-                    result = engine3d.infer(body)
+                if path in ("/api/infer3d", "/api/infer_blaze3d"):
+                    result = blaze3d.infer(body) if path == "/api/infer_blaze3d" else engine3d.infer(body)
                     raw_bytes = json.dumps(result).encode("utf-8")
                     self._send_bytes(
                         HTTPStatus.OK,
@@ -159,6 +160,15 @@ def make_handler(engine2d: PoseEngine, engine3d: Rtmw3dEngine):
                     )
                     return
                 raw_bytes, elapsed_ms = engine2d.infer(body)
+                headers = {"X-Infer-Ms": f"{elapsed_ms:.2f}"}
+                if "with_z=1" in query:
+                    yolo_arr = np.frombuffer(raw_bytes, dtype="<f4").reshape(56, 2100)
+                    z_list, z_ms = blaze3d.infer_z_for_yolo(body, yolo_arr)
+                    headers["X-Yolo-Ms"] = f"{elapsed_ms:.2f}"
+                    headers["X-Blaze-Ms"] = f"{z_ms:.2f}"
+                    headers["X-Infer-Ms"] = f"{elapsed_ms + z_ms:.2f}"
+                    if z_list is not None:
+                        headers["X-Blaze-Z"] = ",".join(f"{v:.4f}" for v in z_list)
             except Exception as exc:  # noqa: BLE001
                 self._send_bytes(HTTPStatus.BAD_REQUEST, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
                 return
@@ -166,7 +176,7 @@ def make_handler(engine2d: PoseEngine, engine3d: Rtmw3dEngine):
                 HTTPStatus.OK,
                 raw_bytes,
                 "application/octet-stream",
-                {"X-Infer-Ms": f"{elapsed_ms:.2f}"},
+                headers,
             )
 
     return Handler
@@ -179,7 +189,8 @@ def main() -> None:
 
     engine2d = PoseEngine(MODEL_PATH)
     engine3d = Rtmw3dEngine()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine2d, engine3d))
+    blaze3d = BlazePose3dEngine()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine2d, engine3d, blaze3d))
     print(f"BananaMR pose workbench listening on http://127.0.0.1:{args.port}")
     server.serve_forever()
 

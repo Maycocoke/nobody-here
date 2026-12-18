@@ -5,6 +5,10 @@
     {
       "id": "inference",
       "path": "pipeline/inference.json"
+    },
+    {
+      "id": "pose3d",
+      "path": "pipeline/pose3d.json"
     }
   ],
   "runtime": {

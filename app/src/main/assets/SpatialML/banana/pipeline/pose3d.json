@@ -1,0 +1,244 @@
+{
+  "tensors": {
+    "vst_left": {
+      "dimensions": [
+        512,
+        512
+      ],
+      "channels": 3,
+      "data_type": 1,
+      "is_placeholder": true,
+      "usage": 6
+    },
+    "pose3d_affine": {
+      "dimensions": [
+        2,
+        3
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": true,
+      "usage": 6
+    },
+    "pose3d_meta": {
+      "dimensions": [
+        4
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": true,
+      "usage": 2
+    },
+    "pose_256_u8": {
+      "dimensions": [
+        256,
+        256
+      ],
+      "channels": 3,
+      "data_type": 1,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "pose_256_f32": {
+      "dimensions": [
+        256,
+        256
+      ],
+      "channels": 3,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "blaze_lm2d": {
+      "dimensions": [
+        1,
+        195
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "blaze_conf": {
+      "dimensions": [
+        1,
+        1
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "blaze_w3d": {
+      "dimensions": [
+        1,
+        117
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": false,
+      "usage": 6
+    },
+    "pose3d_result": {
+      "dimensions": [
+        57
+      ],
+      "channels": 1,
+      "data_type": 6,
+      "is_placeholder": true,
+      "usage": 2
+    }
+  },
+  "operators": [
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_APPLY_AFFINE_PICO",
+      "inputs": [
+        {
+          "tensor": "pose3d_affine"
+        },
+        {
+          "tensor": "vst_left"
+        }
+      ],
+      "outputs": [
+        {
+          "tensor": "pose_256_u8"
+        }
+      ]
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_ASSIGNMENT_PICO",
+      "inputs": [
+        {
+          "tensor": "pose_256_u8"
+        }
+      ],
+      "outputs": [
+        {
+          "tensor": "pose_256_f32"
+        }
+      ]
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_ARITHMETIC_COMPOSE_PICO",
+      "inputs": [
+        {
+          "tensor": "pose_256_f32"
+        }
+      ],
+      "outputs": [
+        {
+          "tensor": "pose_256_f32"
+        }
+      ],
+      "attrs": [
+        "({0} / 255.0)"
+      ]
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_RUN_MODEL_INFERENCE_PICO",
+      "inputs": [
+        {
+          "name": "input_1",
+          "tensor": "pose_256_f32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Identity",
+          "tensor": "blaze_lm2d"
+        },
+        {
+          "name": "Identity_1",
+          "tensor": "blaze_conf"
+        },
+        {
+          "name": "Identity_4",
+          "tensor": "blaze_w3d"
+        }
+      ],
+      "model": {
+        "bin_path": "model/pose_landmarks_detector.tflite",
+        "model_name": "blazepose_3d_full",
+        "model_type": "tflite",
+        "model_target": "gpu",
+        "input": [
+          {
+            "name": "input_1",
+            "shape": [
+              1,
+              256,
+              256,
+              3
+            ],
+            "encoding_type": "FP32"
+          }
+        ],
+        "output": [
+          {
+            "name": "Identity",
+            "shape": [
+              1,
+              195
+            ],
+            "encoding_type": "FP32"
+          },
+          {
+            "name": "Identity_1",
+            "shape": [
+              1,
+              1
+            ],
+            "encoding_type": "FP32"
+          },
+          {
+            "name": "Identity_4",
+            "shape": [
+              1,
+              117
+            ],
+            "encoding_type": "FP32"
+          }
+        ]
+      }
+    },
+    {
+      "type": "XR_SECURE_MR_OPERATOR_TYPE_JAVASCRIPT_PICO",
+      "inputs": [
+        {
+          "name": "lm2d",
+          "tensor": "blaze_lm2d"
+        },
+        {
+          "name": "conf",
+          "tensor": "blaze_conf"
+        },
+        {
+          "name": "w3d",
+          "tensor": "blaze_w3d"
+        },
+        {
+          "name": "meta",
+          "tensor": "pose3d_meta"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out",
+          "tensor": "pose3d_result"
+        }
+      ],
+      "attrs": [
+        "var lm2d;\nvar conf;\nvar w3d;\nvar meta;\nvar out;\nfunction sigmoid(x) {\n    if (x >= 0) {\n        var z = Math.exp(-x);\n        return 1.0 / (1.0 + z);\n    }\n    var e = Math.exp(x);\n    return e / (1.0 + e);\n}\nfunction clampRange(v, lo, hi) {\n    return v < lo ? lo : (v > hi ? hi : v);\n}\nvar slot = meta[0];\nvar poseConf = conf[0];\nif (!(slot >= 0 && slot < 8 && isFinite(poseConf) && poseConf >= 0.30)) {\n    out[0] = -1.0;\n    for (var z = 1; z < 57; z++) out[z] = 0.0;\n} else {\n    var MP_IDX = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];\n    var rx = 0.5 * (w3d[23 * 3] + w3d[24 * 3]);\n    var ry = 0.5 * (w3d[23 * 3 + 1] + w3d[24 * 3 + 1]);\n    var rz = 0.5 * (w3d[23 * 3 + 2] + w3d[24 * 3 + 2]);\n    if (!isFinite(rx) || !isFinite(ry) || !isFinite(rz)) {\n        out[0] = -1.0;\n        for (var z = 1; z < 57; z++) out[z] = 0.0;\n    } else {\n        var jx = [], jy = [], jz = [], jv = [];\n        for (var i = 0; i < 13; i++) {\n            var mp = MP_IDX[i];\n            var px = w3d[mp * 3] - rx;\n            var py = -(w3d[mp * 3 + 1] - ry);\n            var pz = -(w3d[mp * 3 + 2] - rz);\n            var vis = Math.min(sigmoid(lm2d[mp * 5 + 3]), sigmoid(lm2d[mp * 5 + 4]));\n            if (!isFinite(px) || !isFinite(py) || !isFinite(pz) || !isFinite(vis)) {\n                px = 0.0; py = 0.0; pz = 0.0; vis = 0.0;\n            }\n            jx.push(px); jy.push(py); jz.push(pz); jv.push(vis);\n        }\n        var shMidX = 0.5 * (jx[1] + jx[2]);\n        var shMidY = 0.5 * (jy[1] + jy[2]);\n        var shMidZ = 0.5 * (jz[1] + jz[2]);\n        var hipMidY = 0.5 * (jy[7] + jy[8]);\n        var hipMidZ = 0.5 * (jz[7] + jz[8]);\n        var torsoPitch = clampRange(Math.atan2(shMidZ - hipMidZ, Math.max(0.10, shMidY - hipMidY)), -0.55, 0.55);\n        var sx = jx[1] - jx[2], sz = jz[1] - jz[2];\n        var sLen = Math.hypot(sx, sz);\n        var ux = sLen > 0.05 ? sx / sLen : 1.0;\n        var uz = sLen > 0.05 ? sz / sLen : 0.0;\n        var fx = -uz, fz = ux;\n        var dxN = jx[0] - shMidX, dyN = jy[0] - shMidY, dzN = jz[0] - shMidZ;\n        var sideN = dxN * ux + dzN * uz;\n        var fwdN = dxN * fx + dzN * fz;\n        var headYaw = clampRange(Math.atan2(sideN, Math.max(0.05, fwdN)), -0.85, 0.85);\n        var headPitch = clampRange(Math.atan2(fwdN, Math.max(0.05, dyN)) - 0.25 - torsoPitch, -0.55, 0.55);\n        out[0] = slot;\n        out[1] = poseConf;\n        out[2] = torsoPitch;\n        out[3] = headYaw;\n        out[4] = headPitch;\n        for (var k = 0; k < 13; k++) {\n            var base = 5 + k * 4;\n            out[base] = jx[k];\n            out[base + 1] = jy[k];\n            out[base + 2] = jz[k];\n            out[base + 3] = jv[k];\n        }\n    }\n}"
+      ]
+    }
+  ],
+  "inputs": [
+    "vst_left",
+    "pose3d_affine",
+    "pose3d_meta"
+  ],
+  "outputs": [
+    "pose3d_result"
+  ]
+}

@@ -50,13 +50,13 @@ def _clamp(v: float, lo: float, hi: float) -> float:
     return lo if v < lo else (hi if v > hi else v)
 
 
-def _kp_inside(kp: dict[str, float], margin: float = 24.0) -> bool:
-    return kp["c"] > KP_MIN and margin < kp["x"] < (512.0 - margin) and margin < kp["y"] < (512.0 - margin)
+def _kp_inside(kp: dict[str, float], margin: float = 24.0, kp_min: float = KP_MIN) -> bool:
+    return kp["c"] > kp_min and margin < kp["x"] < (512.0 - margin) and margin < kp["y"] < (512.0 - margin)
 
 
-def _is_lower_valid(kp: dict[str, float], bbox512: dict[str, float]) -> bool:
+def _is_lower_valid(kp: dict[str, float], bbox512: dict[str, float], kp_min: float = KP_MIN) -> bool:
     """Reject lower-body landmarks hallucinated along the bottom edge of half-body crops."""
-    if not _kp_inside(kp, 24.0):
+    if not _kp_inside(kp, 24.0, kp_min):
         return False
     if bbox512["y2"] >= 496.0 and kp["y"] >= bbox512["y2"] - 22.0:
         return False
@@ -66,6 +66,7 @@ def _is_lower_valid(kp: dict[str, float], bbox512: dict[str, float]) -> bool:
 def _compute_anchor(
     kp2d: list[dict[str, float]],
     bbox512: dict[str, float],
+    kp_min: float = KP_MIN,
 ) -> tuple[dict[str, float], float, float, bool, bool]:
     """Compute isotropic AR anchor box (rabbit scale), human metric scale, and limb-visibility flags."""
     nose, l_eye, r_eye = kp2d[0], kp2d[1], kp2d[2]
@@ -79,23 +80,28 @@ def _compute_anchor(
     bcx = 0.5 * (bbox512["x1"] + bbox512["x2"])
     bcy = 0.5 * (bbox512["y1"] + bbox512["y2"])
 
-    has_l_sh = l_sh["c"] > KP_MIN
-    has_r_sh = r_sh["c"] > KP_MIN
+    has_l_sh = l_sh["c"] > kp_min
+    has_r_sh = r_sh["c"] > kp_min
     have_sh = has_l_sh and has_r_sh
 
-    l_hip_ok = _is_lower_valid(l_hip, bbox512)
-    r_hip_ok = _is_lower_valid(r_hip, bbox512)
+    l_hip_ok = _is_lower_valid(l_hip, bbox512, kp_min)
+    r_hip_ok = _is_lower_valid(r_hip, bbox512, kp_min)
     hips_valid = l_hip_ok or r_hip_ok
     have_hip_pair = l_hip_ok and r_hip_ok
 
-    l_ank_ok = _is_lower_valid(l_ank, bbox512)
-    r_ank_ok = _is_lower_valid(r_ank, bbox512)
-    ankles_valid = l_ank_ok or r_ank_ok
+    l_ank_ok = _is_lower_valid(l_ank, bbox512, kp_min)
+    r_ank_ok = _is_lower_valid(r_ank, bbox512, kp_min)
 
     sh_mid_x = 0.5 * (l_sh["x"] + r_sh["x"]) if have_sh else (l_sh["x"] if has_l_sh else (r_sh["x"] if has_r_sh else bcx))
     sh_mid_y = 0.5 * (l_sh["y"] + r_sh["y"]) if have_sh else (l_sh["y"] if has_l_sh else (r_sh["y"] if has_r_sh else bcy - 0.18 * bh))
     hip_mid_x = 0.5 * (l_hip["x"] + r_hip["x"]) if have_hip_pair else (l_hip["x"] if l_hip_ok else (r_hip["x"] if r_hip_ok else bcx))
     hip_mid_y = 0.5 * (l_hip["y"] + r_hip["y"]) if have_hip_pair else (l_hip["y"] if l_hip_ok else (r_hip["y"] if r_hip_ok else bcy + 0.14 * bh))
+
+    ankles_valid = l_ank_ok or r_ank_ok
+    if ankles_valid and hips_valid:
+        cand_ank_y = 0.5 * (l_ank["y"] + r_ank["y"]) if (l_ank_ok and r_ank_ok) else (l_ank["y"] if l_ank_ok else r_ank["y"])
+        if cand_ank_y <= hip_mid_y + 15.0:
+            ankles_valid = False
 
     torso_roll = 0.0
     spine_dx = sh_mid_x - hip_mid_x
@@ -111,7 +117,7 @@ def _compute_anchor(
     # Tier 1: uncropped ankles + shoulder (rabbit=1.070m, human=1.30m)
     if vis_sh_y > 0.0 and ankles_valid:
         ank_y = 0.5 * (l_ank["y"] + r_ank["y"]) if (l_ank_ok and r_ank_ok) else (l_ank["y"] if l_ank_ok else r_ank["y"])
-        if ank_y - vis_sh_y > 20.0:
+        if (ank_y - vis_sh_y) > max(20.0, 0.35 * bh):
             px_per_unit = (ank_y - vis_sh_y) / 1.070
             human_px_per_m = (ank_y - vis_sh_y) / 1.30
 
@@ -131,21 +137,21 @@ def _compute_anchor(
 
     if px_per_unit <= 0.0 and vis_sh_y > 0.0:
         head_scale_r, head_scale_h = 0.0, 0.0
-        if _kp_inside(l_eye) or _kp_inside(r_eye):
+        if _kp_inside(l_eye, 24.0, kp_min) or _kp_inside(r_eye, 24.0, kp_min):
             eye_y = (
                 0.5 * (l_eye["y"] + r_eye["y"])
-                if (_kp_inside(l_eye) and _kp_inside(r_eye))
-                else (l_eye["y"] if _kp_inside(l_eye) else r_eye["y"])
+                if (_kp_inside(l_eye, 24.0, kp_min) and _kp_inside(r_eye, 24.0, kp_min))
+                else (l_eye["y"] if _kp_inside(l_eye, 24.0, kp_min) else r_eye["y"])
             )
             if vis_sh_y - eye_y > 8.0:
                 head_scale_r = (vis_sh_y - eye_y) / 0.224
                 head_scale_h = (vis_sh_y - eye_y) / 0.26
-        elif _kp_inside(nose) and vis_sh_y - nose["y"] > 6.0:
+        elif _kp_inside(nose, 24.0, kp_min) and vis_sh_y - nose["y"] > 6.0:
             head_scale_r = (vis_sh_y - nose["y"]) / 0.165
             head_scale_h = (vis_sh_y - nose["y"]) / 0.19
 
         sh_scale_r, sh_scale_h = 0.0, 0.0
-        if _kp_inside(l_sh) and _kp_inside(r_sh) and abs(l_sh["x"] - r_sh["x"]) > 8.0:
+        if _kp_inside(l_sh, 24.0, kp_min) and _kp_inside(r_sh, 24.0, kp_min) and abs(l_sh["x"] - r_sh["x"]) > 8.0:
             sh_span = abs(l_sh["x"] - r_sh["x"])
             denom = max(0.50, abs(cos_yaw))
             sh_scale_r = sh_span / (denom * 0.36)
@@ -161,10 +167,10 @@ def _compute_anchor(
 
     # Tier 4: head-only or bbox height fallback
     if px_per_unit <= 0.0:
-        if _kp_inside(l_eye) and _kp_inside(r_eye) and abs(l_eye["x"] - r_eye["x"]) > 6.0:
+        if _kp_inside(l_eye, 24.0, kp_min) and _kp_inside(r_eye, 24.0, kp_min) and abs(l_eye["x"] - r_eye["x"]) > 6.0:
             px_per_unit = abs(l_eye["x"] - r_eye["x"]) / (max(0.50, abs(cos_yaw)) * 0.085)
             human_px_per_m = px_per_unit * 1.10
-        elif _kp_inside(l_ear) and _kp_inside(r_ear) and abs(l_ear["x"] - r_ear["x"]) > 10.0:
+        elif _kp_inside(l_ear, 24.0, kp_min) and _kp_inside(r_ear, 24.0, kp_min) and abs(l_ear["x"] - r_ear["x"]) > 10.0:
             px_per_unit = abs(l_ear["x"] - r_ear["x"]) / (max(0.50, abs(cos_yaw)) * 0.17)
             human_px_per_m = px_per_unit * 1.10
         else:
@@ -180,9 +186,9 @@ def _compute_anchor(
     if has_l_sh or has_r_sh:
         if have_sh:
             sh_cx = 0.5 * (l_sh["x"] + r_sh["x"])
-        elif _kp_inside(l_eye) and _kp_inside(r_eye):
+        elif _kp_inside(l_eye, 24.0, kp_min) and _kp_inside(r_eye, 24.0, kp_min):
             sh_cx = 0.5 * (l_eye["x"] + r_eye["x"])
-        elif nose["c"] > KP_MIN:
+        elif nose["c"] > kp_min:
             sh_cx = nose["x"]
         elif have_hip_pair:
             sh_cx = 0.5 * (l_hip["x"] + r_hip["x"])
@@ -191,16 +197,16 @@ def _compute_anchor(
             sh_cx = vis_sh_x + (-1.0 if has_l_sh else 1.0) * 0.18 * px_per_unit * cos_yaw
         out_cx = sh_cx + math.sin(torso_roll) * 0.44 * px_per_unit
         out_cy = vis_sh_y + math.cos(torso_roll) * 0.44 * px_per_unit
-    elif _kp_inside(l_eye) or _kp_inside(r_eye):
+    elif _kp_inside(l_eye, 24.0, kp_min) or _kp_inside(r_eye, 24.0, kp_min):
         eye_cx = (
             0.5 * (l_eye["x"] + r_eye["x"])
-            if (_kp_inside(l_eye) and _kp_inside(r_eye))
-            else (l_eye["x"] if _kp_inside(l_eye) else r_eye["x"])
+            if (_kp_inside(l_eye, 24.0, kp_min) and _kp_inside(r_eye, 24.0, kp_min))
+            else (l_eye["x"] if _kp_inside(l_eye, 24.0, kp_min) else r_eye["x"])
         )
         eye_cy = (
             0.5 * (l_eye["y"] + r_eye["y"])
-            if (_kp_inside(l_eye) and _kp_inside(r_eye))
-            else (l_eye["y"] if _kp_inside(l_eye) else r_eye["y"])
+            if (_kp_inside(l_eye, 24.0, kp_min) and _kp_inside(r_eye, 24.0, kp_min))
+            else (l_eye["y"] if _kp_inside(l_eye, 24.0, kp_min) else r_eye["y"])
         )
         est_sh_x = eye_cx + math.sin(torso_roll) * 0.224 * px_per_unit
         est_sh_y = eye_cy + math.cos(torso_roll) * 0.224 * px_per_unit

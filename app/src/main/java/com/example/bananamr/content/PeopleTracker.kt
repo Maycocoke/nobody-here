@@ -2,12 +2,14 @@ package com.example.bananamr.content
 
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-private const val HOLD_MS = 250L
+private const val HOLD_MS = 80L
 private const val EXPIRE_MS = 600L
 
 internal data class TrackedPerson(
@@ -17,10 +19,148 @@ internal data class TrackedPerson(
     val scale: Vector3,
     val rotation: Quat = Quat.identity(),
     val pose: PersonPose = PersonPose(),
+    val velocity: Vector3 = Vector3.ZERO,
 )
 
 /** Associates up to MAX_PEOPLE observations in world space without identifying people. */
 internal class PeopleTracker {
+    private class OneEuroFilter(
+        private val minCutoff: Float,
+        private val beta: Float,
+        private val dCutoff: Float = 1.0f,
+    ) {
+        private var xPrev = 0f
+        private var dxPrev = 0f
+        private var initialized = false
+
+        private fun alpha(cutoff: Float, dt: Float): Float {
+            val tau = 1f / (2f * PI.toFloat() * cutoff)
+            return 1f / (1f + tau / dt)
+        }
+
+        fun reset(value: Float) {
+            xPrev = value
+            dxPrev = 0f
+            initialized = true
+        }
+
+        fun filter(x: Float, dt: Float): Float {
+            if (!initialized) {
+                reset(x)
+                return x
+            }
+            val dx = (x - xPrev) / dt
+            val edx = dxPrev + (dx - dxPrev) * alpha(dCutoff, dt)
+            dxPrev = edx
+            val cutoff = minCutoff + beta * abs(edx)
+            val out = xPrev + (x - xPrev) * alpha(cutoff, dt)
+            xPrev = out
+            return out
+        }
+    }
+
+    private class PoseFilterBank(initial: PersonPose) {
+        private val torsoRoll = OneEuroFilter(2.2f, 1.5f)
+        private val headRoll = OneEuroFilter(2.2f, 1.5f)
+        private val yawSin = OneEuroFilter(2.0f, 1.2f)
+        private val yawCos = OneEuroFilter(2.0f, 1.2f)
+        private val leftArm = OneEuroFilter(3.2f, 2.5f)
+        private val rightArm = OneEuroFilter(3.2f, 2.5f)
+        private val leftForearm = OneEuroFilter(3.2f, 2.5f)
+        private val rightForearm = OneEuroFilter(3.2f, 2.5f)
+        private val leftThigh = OneEuroFilter(2.6f, 2.0f)
+        private val rightThigh = OneEuroFilter(2.6f, 2.0f)
+        private val leftShin = OneEuroFilter(2.6f, 2.0f)
+        private val rightShin = OneEuroFilter(2.6f, 2.0f)
+        private val torsoPitch3d = OneEuroFilter(2.2f, 1.5f)
+        private val headYaw3d = OneEuroFilter(2.2f, 1.5f)
+        private val headPitch3d = OneEuroFilter(2.2f, 1.5f)
+        private val jointX = Array(Pose3DReadback.JOINT_COUNT) { OneEuroFilter(2.5f, 4.5f) }
+        private val jointY = Array(Pose3DReadback.JOINT_COUNT) { OneEuroFilter(2.5f, 4.5f) }
+        private val jointZ = Array(Pose3DReadback.JOINT_COUNT) { OneEuroFilter(1.5f, 2.0f) }
+        private var pose3dActive = false
+
+        init {
+            reset(initial)
+        }
+
+        private fun resetPose3d(pose3d: Pose3D) {
+            torsoPitch3d.reset(pose3d.torsoPitch)
+            headYaw3d.reset(pose3d.headYaw)
+            headPitch3d.reset(pose3d.headPitch)
+            for (k in 0 until Pose3DReadback.JOINT_COUNT) {
+                val j = pose3d.joints.getOrNull(k) ?: continue
+                jointX[k].reset(j.x)
+                jointY[k].reset(j.y)
+                jointZ[k].reset(j.z)
+            }
+            pose3dActive = true
+        }
+
+        fun reset(pose: PersonPose) {
+            torsoRoll.reset(pose.torsoRoll)
+            headRoll.reset(pose.headRoll)
+            yawSin.reset(sin(pose.facingYawOffset))
+            yawCos.reset(cos(pose.facingYawOffset))
+            leftArm.reset(pose.leftArmAngle)
+            rightArm.reset(pose.rightArmAngle)
+            leftForearm.reset(pose.leftForearmAngle)
+            rightForearm.reset(pose.rightForearmAngle)
+            leftThigh.reset(pose.leftThighAngle)
+            rightThigh.reset(pose.rightThighAngle)
+            leftShin.reset(pose.leftShinAngle)
+            rightShin.reset(pose.rightShinAngle)
+            if (pose.pose3d != null) {
+                resetPose3d(pose.pose3d)
+            } else {
+                pose3dActive = false
+            }
+        }
+
+        fun filter(target: PersonPose, dt: Float): PersonPose {
+            val ys = yawSin.filter(sin(target.facingYawOffset), dt)
+            val yc = yawCos.filter(cos(target.facingYawOffset), dt)
+            val filtered3d = target.pose3d?.let { p3d ->
+                if (!pose3dActive) {
+                    resetPose3d(p3d)
+                    p3d
+                } else {
+                    Pose3D(
+                        joints = List(Pose3DReadback.JOINT_COUNT) { k ->
+                            val j = p3d.joints[k]
+                            Joint3D(
+                                x = jointX[k].filter(j.x, dt),
+                                y = jointY[k].filter(j.y, dt),
+                                z = jointZ[k].filter(j.z, dt),
+                                confidence = j.confidence,
+                            )
+                        },
+                        torsoPitch = torsoPitch3d.filter(p3d.torsoPitch, dt),
+                        headYaw = headYaw3d.filter(p3d.headYaw, dt),
+                        headPitch = headPitch3d.filter(p3d.headPitch, dt),
+                    )
+                }
+            } ?: run {
+                pose3dActive = false
+                null
+            }
+            return PersonPose(
+                torsoRoll = torsoRoll.filter(target.torsoRoll, dt),
+                headRoll = headRoll.filter(target.headRoll, dt),
+                facingYawOffset = atan2(ys, yc),
+                leftArmAngle = leftArm.filter(target.leftArmAngle, dt),
+                rightArmAngle = rightArm.filter(target.rightArmAngle, dt),
+                leftForearmAngle = leftForearm.filter(target.leftForearmAngle, dt),
+                rightForearmAngle = rightForearm.filter(target.rightForearmAngle, dt),
+                leftThighAngle = leftThigh.filter(target.leftThighAngle, dt),
+                rightThighAngle = rightThigh.filter(target.rightThighAngle, dt),
+                leftShinAngle = leftShin.filter(target.leftShinAngle, dt),
+                rightShinAngle = rightShin.filter(target.rightShinAngle, dt),
+                pose3d = filtered3d,
+            )
+        }
+    }
+
     private data class Track(
         val id: Int,
         val slot: Int,
@@ -29,16 +169,51 @@ internal class PeopleTracker {
         var displayScale: Vector3,
         var displayRotation: Quat,
         var displayPose: PersonPose,
+        val poseFilter: PoseFilterBank,
         var velocity: Vector3,
         var lastSeenMs: Long,
     )
 
-    private data class PairCandidate(val trackIdx: Int, val obsIdx: Int, val distanceSq: Float)
+    private data class PairCandidate(val trackIdx: Int, val obsIdx: Int, val effectiveCost: Float)
 
     private val tracks = mutableListOf<Track>()
     private var nextId = 1
 
-    fun update(rawObservations: List<PersonObservation>, nowMs: Long): List<TrackedPerson> {
+    private fun sameRay(head: Vector3, a: Vector3, b: Vector3, minCos: Float): Boolean {
+        val ax = a.x - head.x
+        val ay = a.y - head.y
+        val az = a.z - head.z
+        val bx = b.x - head.x
+        val by = b.y - head.y
+        val bz = b.z - head.z
+        val aLenSq = ax * ax + ay * ay + az * az
+        val bLenSq = bx * bx + by * by + bz * bz
+        if (aLenSq <= 0.04f || bLenSq <= 0.04f) return false
+        val dot = ax * bx + ay * by + az * bz
+        return dot > 0f && (dot * dot) > (minCos * minCos) * aLenSq * bLenSq
+    }
+
+    private fun isSameRayDuplicate(head: Vector3, a: Vector3, b: Vector3): Boolean {
+        if (!sameRay(head, a, b, 0.9975f)) return false
+        val ax = a.x - head.x
+        val ay = a.y - head.y
+        val az = a.z - head.z
+        val bx = b.x - head.x
+        val by = b.y - head.y
+        val bz = b.z - head.z
+        val aLenSq = ax * ax + ay * ay + az * az
+        val bLenSq = bx * bx + by * by + bz * bz
+        if (aLenSq <= 0.04f || bLenSq <= 0.04f) return false
+        val dot = ax * bx + ay * by + az * bz
+        val perpSq = (bLenSq - (dot * dot) / aLenSq).coerceAtLeast(0f)
+        return perpSq < 0.28f * 0.28f
+    }
+
+    fun update(
+        rawObservations: List<PersonObservation>,
+        nowMs: Long,
+        headPosition: Vector3? = null,
+    ): List<TrackedPerson> {
         val observations = rawObservations.take(MAX_PEOPLE)
         tracks.removeAll { nowMs - it.lastSeenMs > EXPIRE_MS }
 
@@ -47,15 +222,27 @@ internal class PeopleTracker {
                 val track = tracks[i]
                 val seconds = ((nowMs - track.lastSeenMs) / 1000f).coerceIn(0f, 0.25f)
                 val predicted = track.observed + track.velocity * seconds
+                val toPred = headPosition?.let { predicted - it }
+                val rayLen = toPred?.let { sqrt(it.x * it.x + it.y * it.y + it.z * it.z) } ?: 0f
+                val hasRay = headPosition != null && rayLen > 0.2f
+                val rx = if (hasRay) toPred!!.x / rayLen else 0f
+                val ry = if (hasRay) toPred!!.y / rayLen else 0f
+                val rz = if (hasRay) toPred!!.z / rayLen else 0f
                 for (j in observations.indices) {
                     val d = observations[j].position - predicted
                     val distanceSq = d.x * d.x + d.y * d.y + d.z * d.z
-                    if (distanceSq <= 0.65f * 0.65f) {
+                    if (hasRay) {
+                        val radial = d.x * rx + d.y * ry + d.z * rz
+                        val perpSq = (distanceSq - radial * radial).coerceAtLeast(0f)
+                        if (distanceSq <= 0.85f * 0.85f || (abs(radial) <= 1.10f && perpSq <= 0.30f * 0.30f)) {
+                            add(PairCandidate(i, j, perpSq + 0.25f * radial * radial))
+                        }
+                    } else if (distanceSq <= 0.85f * 0.85f) {
                         add(PairCandidate(i, j, distanceSq))
                     }
                 }
             }
-        }.sortedBy { it.distanceSq }
+        }.sortedBy { it.effectiveCost }
 
         val trackMatched = IntArray(tracks.size) { -1 }
         val obsPaired = BooleanArray(observations.size)
@@ -71,7 +258,15 @@ internal class PeopleTracker {
             val track = tracks[i]
             if (j < 0) {
                 if (nowMs - track.lastSeenMs <= HOLD_MS) {
-                    seen.add(track)
+                    val occludedByObs = observations.any { obs ->
+                        val dx = obs.position.x - track.display.x
+                        val dz = obs.position.z - track.display.z
+                        (dx * dx + dz * dz < 0.55f * 0.55f) ||
+                            (headPosition != null && sameRay(headPosition, track.display, obs.position, 0.985f))
+                    }
+                    if (!occludedByObs) {
+                        seen.add(track)
+                    }
                 }
                 continue
             }
@@ -87,19 +282,28 @@ internal class PeopleTracker {
                 track.display = next
                 track.displayScale = obs.scale
                 track.displayPose = obs.pose
+                track.poseFilter.reset(obs.pose)
             } else {
                 val diff = next - track.display
                 val disp = sqrt(diff.x * diff.x + diff.y * diff.y + diff.z * diff.z)
+                val velSpeed = sqrt(
+                    track.velocity.x * track.velocity.x +
+                        track.velocity.y * track.velocity.y +
+                        track.velocity.z * track.velocity.z,
+                )
                 // Suppress jitter when stationary while reacting promptly to real motion.
-                val alpha = ((disp - 0.06f) / 0.22f).coerceIn(0f, 1f) * 0.60f + 0.25f
+                val dispAlpha = ((disp - 0.025f) / 0.12f).coerceIn(0f, 1f) * 0.47f + 0.48f
+                val speedAlpha = ((velSpeed - 0.25f) / 0.45f).coerceIn(0f, 1f) * 0.44f + 0.48f
+                val alpha = maxOf(dispAlpha, speedAlpha)
                 track.display = track.display * (1f - alpha) + next * alpha
                 val limitedScale = Vector3(
-                    obs.scale.x.coerceIn(track.displayScale.x * 0.82f, track.displayScale.x * 1.22f),
-                    obs.scale.y.coerceIn(track.displayScale.y * 0.82f, track.displayScale.y * 1.22f),
-                    obs.scale.z.coerceIn(track.displayScale.z * 0.82f, track.displayScale.z * 1.22f),
+                    obs.scale.x.coerceIn(track.displayScale.x * 0.88f, track.displayScale.x * 1.12f),
+                    obs.scale.y.coerceIn(track.displayScale.y * 0.88f, track.displayScale.y * 1.12f),
+                    obs.scale.z.coerceIn(track.displayScale.z * 0.88f, track.displayScale.z * 1.12f),
                 )
-                track.displayScale = track.displayScale * 0.78f + limitedScale * 0.22f
-                track.displayPose = smoothPose(track.displayPose, obs.pose)
+                track.displayScale = track.displayScale * 0.70f + limitedScale * 0.30f
+                val poseDt = ((nowMs - track.lastSeenMs) / 1000f).coerceIn(1f / 120f, 0.25f)
+                track.displayPose = track.poseFilter.filter(obs.pose, poseDt)
             }
             track.displayRotation = obs.rotation
             track.observed = next
@@ -110,10 +314,13 @@ internal class PeopleTracker {
         val occupied = seen.mapTo(mutableSetOf()) { it.slot }
         for (j in observations.indices) {
             if (obsPaired[j]) continue
+            val obs = observations[j]
+            if (headPosition != null && seen.any { isSameRayDuplicate(headPosition, it.display, obs.position) }) {
+                continue
+            }
             val free = (0 until MAX_PEOPLE).firstOrNull { slot -> tracks.none { it.slot == slot } }
             val slot = free ?: (0 until MAX_PEOPLE).firstOrNull { it !in occupied } ?: break
             tracks.removeAll { it.slot == slot }
-            val obs = observations[j]
             val born = Track(
                 nextId++,
                 slot,
@@ -122,6 +329,7 @@ internal class PeopleTracker {
                 obs.scale,
                 obs.rotation,
                 obs.pose,
+                PoseFilterBank(obs.pose),
                 Vector3.ZERO,
                 nowMs,
             )
@@ -129,26 +337,34 @@ internal class PeopleTracker {
             occupied.add(slot)
             seen.add(born)
         }
-        return seen.sortedBy { it.slot }.map {
-            TrackedPerson(it.id, it.slot, it.display, it.displayScale, it.displayRotation, it.displayPose)
+        return seen.sortedBy { it.slot }.map { track ->
+            var pos = track.display
+            var outVelocity = Vector3.ZERO
+            if (track.lastSeenMs == nowMs) {
+                val vx = track.velocity.x
+                val vy = track.velocity.y
+                val vz = track.velocity.z
+                val speed = sqrt(vx * vx + vy * vy + vz * vz)
+                if (speed > 0.20f) {
+                    val ramp = ((speed - 0.20f) / 0.30f).coerceIn(0f, 1f)
+                    val leadScale = (speed * 0.065f * ramp).coerceAtMost(0.26f) / speed
+                    pos = Vector3(
+                        track.display.x + vx * leadScale,
+                        track.display.y + vy * leadScale,
+                        track.display.z + vz * leadScale,
+                    )
+                    outVelocity = Vector3(vx * ramp, vy * ramp, vz * ramp)
+                }
+            }
+            TrackedPerson(
+                track.id,
+                track.slot,
+                pos,
+                track.displayScale,
+                track.displayRotation,
+                track.displayPose,
+                outVelocity,
+            )
         }
-    }
-
-    private fun smoothPose(cur: PersonPose, target: PersonPose): PersonPose {
-        val rawYaw = cur.facingYawOffset +
-            atan2(sin(target.facingYawOffset - cur.facingYawOffset), cos(target.facingYawOffset - cur.facingYawOffset)) * 0.48f
-        return PersonPose(
-            torsoRoll = cur.torsoRoll + (target.torsoRoll - cur.torsoRoll) * 0.45f,
-            headRoll = cur.headRoll + (target.headRoll - cur.headRoll) * 0.45f,
-            facingYawOffset = atan2(sin(rawYaw), cos(rawYaw)),
-            leftArmAngle = cur.leftArmAngle + (target.leftArmAngle - cur.leftArmAngle) * 0.62f,
-            rightArmAngle = cur.rightArmAngle + (target.rightArmAngle - cur.rightArmAngle) * 0.62f,
-            leftForearmAngle = cur.leftForearmAngle + (target.leftForearmAngle - cur.leftForearmAngle) * 0.62f,
-            rightForearmAngle = cur.rightForearmAngle + (target.rightForearmAngle - cur.rightForearmAngle) * 0.62f,
-            leftThighAngle = cur.leftThighAngle + (target.leftThighAngle - cur.leftThighAngle) * 0.50f,
-            rightThighAngle = cur.rightThighAngle + (target.rightThighAngle - cur.rightThighAngle) * 0.50f,
-            leftShinAngle = cur.leftShinAngle + (target.leftShinAngle - cur.leftShinAngle) * 0.50f,
-            rightShinAngle = cur.rightShinAngle + (target.rightShinAngle - cur.rightShinAngle) * 0.50f,
-        )
     }
 }
