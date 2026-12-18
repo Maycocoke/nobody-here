@@ -14,7 +14,6 @@
   "runtime": {
     "supported_modes": [
       "spatial"
-    ],
-    "detection_tensor": "tracking_result"
+    ]
   }
 }
