@@ -44,7 +44,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.pico.spatial.core.ecs.AnchorComponent
 import com.pico.spatial.core.ecs.AnchorEntity
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
+import com.pico.spatial.core.ecs.DrawOrderGroup
+import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.SkeletonPoseComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.anchor.AnchorTarget
@@ -72,6 +75,8 @@ private const val SPATIAL_DATA_PERMISSION = "com.picovr.permission.SPATIAL_DATA"
 
 internal object BananaAppState {
     var tracking by mutableStateOf(false)
+    var occlusionEnabled by mutableStateOf(true)
+    var occlusionMeshCount by mutableStateOf(0)
     var menuOpen by mutableStateOf(false)
     var liveFrame by mutableStateOf<LiveTrackingFrame?>(null)
     var statusMessage by mutableStateOf<String?>(null)
@@ -222,6 +227,7 @@ fun BananaSpatialStage() {
                         "people=${frame?.people?.size ?: 0} enabled=${BananaAppState.enabledModels} " +
                         "pool=${rabbitPool.size} rigs=${rabbitPool.count { it.applyPose != null }} " +
                         "pose3d=${if (frame?.hasPose3d == true) 1 else 0} " +
+                        "occ=${BananaAppState.occlusionMeshCount} " +
                         "infer_ms=${frame?.inferMs ?: -1} head=$headStr top=[$peoplePreview]",
                 )
                 delay(1000)
@@ -358,6 +364,19 @@ fun BananaSpatialStage() {
                     }
 
                     Button(
+                        onClick = { BananaAppState.occlusionEnabled = !BananaAppState.occlusionEnabled },
+                        size = ButtonDefaults.buttonSize(width = 296.dp, height = 56.dp),
+                        colors = defaultColors,
+                    ) {
+                        val occLabel = if (BananaAppState.occlusionEnabled) {
+                            "环境遮挡：开 (${BananaAppState.occlusionMeshCount})"
+                        } else {
+                            "环境遮挡：关"
+                        }
+                        Text(text = occLabel, fontSize = 16.sp)
+                    }
+
+                    Button(
                         onClick = ::exitApp,
                         size = ButtonDefaults.buttonSize(width = 296.dp, height = 58.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -382,6 +401,22 @@ fun BananaSpatialStage() {
     }
 
     val worldRoot = remember { Entity() }
+    val occlusionDrawGroup = remember { DrawOrderGroup.create() }
+    val occlusionController = remember(worldRoot, occlusionDrawGroup) {
+        SpatialMeshOcclusionController(worldRoot, occlusionDrawGroup)
+    }
+
+    LaunchedEffect(BananaAppState.tracking, BananaAppState.occlusionEnabled, lifecycle) {
+        if (emulator || !BananaAppState.tracking || !BananaAppState.occlusionEnabled) {
+            BananaAppState.occlusionMeshCount = 0
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            occlusionController.runWhileActive { count ->
+                BananaAppState.occlusionMeshCount = count
+            }
+        }
+    }
     val hudEntity = remember {
         Entity().apply {
             components.set(TransformComponent())
@@ -410,7 +445,7 @@ fun BananaSpatialStage() {
                 worldRoot.addChild(hudEntity)
             }
             try {
-                val pool = List(MAX_PEOPLE) { loadModelSlot(ReplacementModel.RABBIT, worldRoot) }
+                val pool = List(MAX_PEOPLE) { loadModelSlot(ReplacementModel.RABBIT, worldRoot, occlusionDrawGroup) }
                 rabbitPool = pool
                 Log.i("BananaMR", "rabbit_models_loaded slots=$MAX_PEOPLE")
             } catch (cancelled: CancellationException) {
@@ -764,7 +799,11 @@ private class ModelSlot(
     val applyPose: ((PersonPose, Quat) -> Unit)? = null,
 )
 
-private suspend fun loadModelSlot(kind: ReplacementModel, parent: Entity): ModelSlot {
+private suspend fun loadModelSlot(
+    kind: ReplacementModel,
+    parent: Entity,
+    occlusionDrawGroup: DrawOrderGroup? = null,
+): ModelSlot {
     if (kind == ReplacementModel.RABBIT) {
         val pivot = Entity().apply {
             if (components.get<TransformComponent>() == null) {
@@ -776,6 +815,14 @@ private suspend fun loadModelSlot(kind: ReplacementModel, parent: Entity): Model
             (components.get<TransformComponent>() ?: TransformComponent().also { components.set(it) })
                 .setPosition(Vector3(0f, -0.756f, 0f))
             pivot.addChild(this)
+        }
+        if (occlusionDrawGroup != null) {
+            meshRoot.findSkinnedMeshEntity(includeDisabled = true).forEach { skinned ->
+                skinned.components.set(DrawOrderGroupComponent(occlusionDrawGroup, 1))
+            }
+            if (meshRoot.components.get<ModelComponent>() != null) {
+                meshRoot.components.set(DrawOrderGroupComponent(occlusionDrawGroup, 1))
+            }
         }
         val rig = RabbitRig.create(meshRoot)
         pivot.enabled = false
